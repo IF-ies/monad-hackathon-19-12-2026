@@ -13,6 +13,7 @@ import { Button, ErrorNote, Logo, Sheet } from "@/components/ui";
 import { ConnectDialog, WalletButton } from "@/components/wallet-button";
 import { escrowConfigured, fmtMON, short } from "@/lib/chain";
 import { channelsConfigured, useStreams, type Stream } from "@/lib/channels";
+import { useBroadcasterPresence, type Presence } from "@/lib/presence";
 import { reverseGeocode, searchPlaces, useGeolocation, useNow, useTasks } from "@/lib/hooks";
 import { distanceKm, fmtDistance, isActive, providerShare, type Task } from "@/lib/tasks";
 import { errMsg, useWallet } from "@/lib/wallet";
@@ -40,7 +41,12 @@ export default function MainMap() {
   const [acceptErr, setAcceptErr] = useState<string>();
   const [centered, setCentered] = useState(false);
   const allStreams = useStreams(5000);
-  const streams = useMemo(() => allStreams.filter((s) => s.live), [allStreams]);
+  const liveOnChain = useMemo(() => allStreams.filter((s) => s.live), [allStreams]);
+  const presence = useBroadcasterPresence(liveOnChain.map((s) => s.id));
+  const isMine = (s: Stream) => s.broadcaster.toLowerCase() === w.address?.toLowerCase();
+  // Open on-chain but broadcaster gone (tab closed without ending) → hide from everyone else.
+  const streams = useMemo(() => liveOnChain.filter((s) => presence[s.id.toString()] === "online"), [liveOnChain, presence]);
+  const myStreams = useMemo(() => liveOnChain.filter((s) => s.broadcaster.toLowerCase() === w.address?.toLowerCase()), [liveOnChain, w.address]);
 
   useEffect(() => {
     if (pos && !centered) { setFly({ lat: pos.lat, lng: pos.lng }); setCentered(true); }
@@ -53,7 +59,6 @@ export default function MainMap() {
   }, [picked]);
 
   const open = useMemo(() => tasks.filter((t) => t.status === "Open" && t.acceptDeadline > now), [tasks, now]);
-  const done = useMemo(() => tasks.filter((t) => t.status === "Completed"), [tasks]);
   const mine = useMemo(
     () => (w.address ? tasks.filter((t) => isActive(t) && [t.requester, t.provider].some((a) => a.toLowerCase() === w.address!.toLowerCase())) : []),
     [tasks, w.address]
@@ -92,7 +97,7 @@ export default function MainMap() {
         center={center}
         zoom={16}
         me={pos}
-        tasks={mode === "earn" ? open : [...done, ...open, ...mine.filter((t) => t.status !== "Open")]}
+        tasks={mode === "earn" ? open : [...open, ...mine.filter((t) => t.status !== "Open")]}
         picked={mode === "request" ? picked : null}
         flyTo={fly}
         onPick={mode === "request" ? (p) => { setPicked(p); setResults([]); } : undefined}
@@ -174,7 +179,8 @@ export default function MainMap() {
                     <Button variant="ghost" disabled={!pos} onClick={() => { if (pos) { const p = { lat: pos.lat, lng: pos.lng }; setPicked(p); setFly(p); } }}><LocateFixed className="size-4" />Near me</Button>
                     <Button variant="ghost" onClick={() => setMode("earn")}>Earn instead</Button>
                   </div>
-                  {streams.length > 0 && <LiveNow streams={streams} me={w.address} pos={pos} />}
+                  {streams.filter((st) => !isMine(st)).length > 0 && <LiveNow streams={streams.filter((st) => !isMine(st))} me={w.address} pos={pos} presence={presence} />}
+                  {myStreams.length > 0 && <LiveNow streams={myStreams} me={w.address} pos={pos} presence={presence} />}
                   <div className="mt-4 text-xs text-dim">{open.length} open request{open.length === 1 ? "" : "s"} on the network right now</div>
                 </div>
               )}
@@ -190,7 +196,7 @@ export default function MainMap() {
               </div>
               {tasksError && <div className="mt-3"><ErrorNote>{tasksError}</ErrorNote></div>}
               {channelsConfigured && <div className="mt-4"><GoLive pos={pos} onNeedWallet={() => setConnect(true)} /></div>}
-              {streams.some((st) => st.broadcaster.toLowerCase() === w.address?.toLowerCase()) && <LiveNow streams={streams.filter((st) => st.broadcaster.toLowerCase() === w.address?.toLowerCase())} me={w.address} pos={pos} />}
+              {myStreams.length > 0 && <LiveNow streams={myStreams} me={w.address} pos={pos} presence={presence} />}
               <div className="mt-4 space-y-2">
                 {nearby.length === 0 && (
                   <div className="rounded-2xl border border-dashed border-line p-6 text-center text-sm text-muted">
@@ -234,7 +240,7 @@ function MissionCard({ t, d, now, focused, busy, onFocus, onAccept }: { t: Task;
   );
 }
 
-function LiveNow({ streams, me, pos }: { streams: Stream[]; me?: string | null; pos: { lat: number; lng: number } | null }) {
+function LiveNow({ streams, me, pos, presence }: { streams: Stream[]; me?: string | null; pos: { lat: number; lng: number } | null; presence: Record<string, Presence> }) {
   return (
     <div className="mt-4">
       <div className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-live"><Radio className="size-3.5" />Live now</div>
@@ -246,7 +252,7 @@ function LiveNow({ streams, me, pos }: { streams: Stream[]; me?: string | null; 
               <span className="live-dot" />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium">{st.description}</div>
-                <div className="text-xs text-muted">{yours ? "Your stream" : short(st.broadcaster)} · {fmtMON(st.ratePerSecond, 4)} MON/s{pos ? ` · ${fmtDistance(distanceKm(pos, st))}` : ""}</div>
+                <div className="text-xs text-muted">{yours ? (presence[st.id.toString()] === "online" ? "Your stream" : "Your stream · offline — open to resume or end it") : short(st.broadcaster)} · {fmtMON(st.ratePerSecond, 4)} MON/s{pos ? ` · ${fmtDistance(distanceKm(pos, st))}` : ""}</div>
               </div>
               <span className="flex items-center gap-1 text-xs tabular text-muted"><Users className="size-3.5" />{st.activeViewers}</span>
               <ChevronRight className="size-4 text-muted" />

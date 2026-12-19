@@ -12,6 +12,7 @@ import {
 } from "@/lib/channels";
 import { useNow } from "@/lib/hooks";
 import { createPeer, type Cmd } from "@/lib/rtc";
+import { useBroadcasterPresence } from "@/lib/presence";
 import { maskProfanity } from "@/lib/profanity";
 import { createSessionKey, hasSessionKey } from "@/lib/session-key";
 import { confirmMs, errMsg, useWallet } from "@/lib/wallet";
@@ -34,6 +35,7 @@ export function ChannelViewer({ stream }: { stream: Stream }) {
   const [joining, setJoining] = useState(false);
   const [connect, setConnect] = useState(false);
   const [err, setErr] = useState<string>();
+  const presence = useBroadcasterPresence(stream.live ? [stream.id] : [])[stream.id.toString()] ?? "checking";
 
   // Restore this browser's ticket for the stream (refresh-safe).
   useEffect(() => {
@@ -97,7 +99,10 @@ export function ChannelViewer({ stream }: { stream: Stream }) {
             <p className="mt-3 text-xs text-dim">You only pay for seconds where video actually reaches you. Leave anytime; the rest is refunded on-chain.</p>
           </div>
           <div className="mt-3"><ErrorNote>{err}</ErrorNote></div>
-          <Button size="lg" className="mt-4 w-full" loading={joining} onClick={join}><Eye className="size-4" />{w.address ? "Join & Watch" : "Connect wallet to watch"}</Button>
+          {presence === "offline" && <div className="mt-3"><ErrorNote>The broadcaster is offline right now. Nothing was charged — try again when they are back.</ErrorNote></div>}
+          <Button size="lg" className="mt-4 w-full" loading={joining || presence === "checking"} disabled={presence !== "online"} onClick={join}>
+            <Eye className="size-4" />{presence === "checking" ? "Checking broadcaster…" : presence === "offline" ? "Broadcaster offline" : w.address ? "Join & Watch" : "Connect wallet to watch"}
+          </Button>
         </>
       ) : (
         <div className="mt-6 rounded-2xl border border-dashed border-line p-6 text-center text-sm text-muted">This stream has ended.</div>
@@ -119,10 +124,12 @@ function Watch({ stream, ticket, onClosed }: { stream: Stream; ticket: Ticket; o
   const dataRef = useRef<DataConnection | null>(null);
   const callRef = useRef<MediaConnection | null>(null);
   const lastTime = useRef(0);
-  const leftRef = useRef(false);
-  const [seconds, setSeconds] = useState(() => loadViewReceipt(ticket.id)?.seconds ?? 0);
+  const initialSeconds = loadViewReceipt(ticket.id)?.seconds ?? 0;
+  const exhausted = initialSeconds >= ticket.maxSeconds; // budget already used up before a refresh
+  const leftRef = useRef(exhausted);
+  const [seconds, setSeconds] = useState(initialSeconds);
   const secondsRef = useRef(seconds);
-  const [conn, setConn] = useState<Conn>("connecting");
+  const [conn, setConn] = useState<Conn>(exhausted ? "left" : "connecting");
   const [audience, setAudience] = useState(stream.activeViewers);
   const [chat, setChat] = useState<ChatLine[]>([]);
   const [receipts, setReceipts] = useState<{ seconds: number; sig: Hex }[]>([]);

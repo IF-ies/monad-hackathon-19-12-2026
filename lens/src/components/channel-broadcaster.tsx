@@ -135,6 +135,11 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
       });
       peer.on("disconnected", () => { if (!stopRef.current) peer.reconnect(); });
       peer.on("connection", async (c) => {
+        if ((c.metadata as { probe?: boolean } | undefined)?.probe) {
+          // Presence check from a map/join page: answer once so they know we are live, then hang up.
+          c.on("open", () => { c.send({ type: "audience", n: conns.current.size } satisfies ChMsg); setTimeout(() => c.close(), 1500); });
+          return;
+        }
         const id = String((c.metadata as { ticketId?: string } | undefined)?.ticketId ?? "");
         // Only viewers with an open, paid ticket for this stream get video.
         const t = /^\d+$/.test(id) ? await fetchTicket(BigInt(id)).catch(() => null) : null;
@@ -320,7 +325,10 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
         {live && <div className="mt-3"><ChatInput onSend={(text) => postChat({ from: stream.broadcaster, host: true, text })} /></div>}
         <div className="mt-3"><ErrorNote>{err}</ErrorNote></div>
         {!live ? (
-          <Button size="lg" className="mt-3 w-full" loading={starting} onClick={goLive}><Camera className="size-4" />Go Live</Button>
+          <>
+            <Button size="lg" className="mt-3 w-full" loading={starting} onClick={goLive}><Camera className="size-4" />{stream.viewers > 0 ? "Resume Live" : "Go Live"}</Button>
+            <Button variant="ghost" className="mt-2 w-full" loading={ending} onClick={endStream}>End stream{stream.activeViewers > 0 ? ` & settle ${stream.activeViewers} viewer${stream.activeViewers === 1 ? "" : "s"}` : ""}</Button>
+          </>
         ) : (
           <Button variant="danger" size="lg" className="mt-3 w-full" loading={ending} onClick={endStream}>
             {!ending && <Square className="size-4 fill-current" />}{ending ? "Settling everyone on Monad…" : "End Stream & Collect"}
