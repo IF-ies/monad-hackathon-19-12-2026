@@ -37,6 +37,7 @@ body { font-family: var(--font-sans), system-ui, sans-serif; -webkit-tap-highlig
 .lens-pin.photo .ring { border-color: #fff; }
 .lens-pin.live .dot { background: var(--color-live); }
 .lens-pin.live .ring { border-color: var(--color-live); }
+.lens-badge { position: absolute; left: 13px; top: -12px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--color-live); color: #fff; font: 600 11px/18px var(--font-geist-sans), sans-serif; text-align: center; box-shadow: 0 0 0 2px #08090a; }
 .lens-me { width: 16px; height: 16px; border-radius: 999px; background: #4d9bff; box-shadow: 0 0 0 3px #08090a, 0 0 0 9px rgba(77,155,255,.18); }
 .lens-target { width: 22px; height: 22px; border-radius: 999px; border: 2px solid var(--color-mint); background: rgba(92,255,177,.15); box-shadow: 0 0 0 3px #08090a; }
 @keyframes lens-pulse { 0% { transform: scale(.35); opacity: .9; } 100% { transform: scale(1.6); opacity: 0; } }

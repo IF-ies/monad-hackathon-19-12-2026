@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { createWalletClient, custom, encodeFunctionData, numberToHex, type Address, type Hex, type WalletClient } from "viem";
+import { createWalletClient, custom, encodeFunctionData, numberToHex, toFunctionSelector, type Address, type Hex, type WalletClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { lensEscrowAbi } from "./abi";
 import { ESCROW_ADDRESS, monadTestnet, publicClient } from "./chain";
@@ -188,9 +188,15 @@ export function useWallet() {
 }
 
 /** Human-readable error from a viem / wallet error. */
+const ERR_SELECTORS: Record<string, string> = Object.fromEntries(
+  ["BadStatus", "NotAllowed", "TooLate", "TooEarly", "BadSignature", "BadInput"].map((n) => [toFunctionSelector(`${n}()`), n])
+);
+
 export function errMsg(e: unknown): string {
   const err = e as { shortMessage?: string; message?: string; cause?: { reason?: string; data?: { errorName?: string } } };
-  const name = err?.cause?.data?.errorName;
+  const raw = JSON.stringify(e, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) + String(err?.message ?? "");
+  const bySelector = Object.keys(ERR_SELECTORS).find((sel) => raw.includes(sel));
+  const name = err?.cause?.data?.errorName || (bySelector ? ERR_SELECTORS[bySelector] : undefined);
   const map: Record<string, string> = {
     BadStatus: "This task is no longer in the right state.",
     NotAllowed: "Your wallet is not allowed to do this.",

@@ -44,6 +44,7 @@ export function startDigest(id: bigint): Hex {
   );
 }
 
+export const signDigest = (sessionKey: string, digest: Hex) => account(sessionKey).signMessage({ message: { raw: digest } });
 export const signReceipt = (sessionKey: string, id: bigint, seconds: number) => account(sessionKey).signMessage({ message: { raw: receiptDigest(id, seconds) } });
 export const signStart = (sessionKey: string, id: bigint) => account(sessionKey).signMessage({ message: { raw: startDigest(id) } });
 

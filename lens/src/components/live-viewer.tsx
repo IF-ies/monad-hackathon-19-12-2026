@@ -224,7 +224,7 @@ const PAD: { cmd: Cmd; icon: typeof ArrowUp; area: string }[] = [
 ];
 
 /** "Human drone": the viewer steers the provider in real time over the data channel. */
-function DirectionPad({ onCmd, sent }: { onCmd: (c: Cmd) => void; sent: { cmd: Cmd; at: number } | null }) {
+export function DirectionPad({ onCmd, sent }: { onCmd: (c: Cmd) => void; sent: { cmd: Cmd; at: number } | null }) {
   return (
     <div className="absolute bottom-4 right-4 flex flex-col items-end gap-2">
       <AnimatePresence>

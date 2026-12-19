@@ -1,15 +1,17 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
-import { Camera, ChevronRight, Clock, History, Sparkles, LocateFixed, MapPin, Search, Video, X } from "lucide-react";
+import { Camera, ChevronRight, Clock, History, Sparkles, LocateFixed, Radio, Users, MapPin, Search, Video, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { CreateRequest } from "@/components/create-request";
+import { GoLive } from "@/components/go-live";
 import type { LatLng } from "@/components/map-view";
 import { Button, ErrorNote, Logo, Sheet } from "@/components/ui";
 import { ConnectDialog, WalletButton } from "@/components/wallet-button";
-import { escrowConfigured, fmtMON } from "@/lib/chain";
+import { escrowConfigured, fmtMON, short } from "@/lib/chain";
+import { channelsConfigured, useStreams, type Stream } from "@/lib/channels";
 import { reverseGeocode, searchPlaces, useGeolocation, useNow, useTasks } from "@/lib/hooks";
 import { distanceKm, fmtDistance, isActive, providerShare, type Task } from "@/lib/tasks";
 import { errMsg, useWallet } from "@/lib/wallet";
@@ -35,6 +37,8 @@ export default function MainMap() {
   const [accepting, setAccepting] = useState<bigint | null>(null);
   const [acceptErr, setAcceptErr] = useState<string>();
   const [centered, setCentered] = useState(false);
+  const allStreams = useStreams(5000);
+  const streams = useMemo(() => allStreams.filter((s) => s.live), [allStreams]);
 
   useEffect(() => {
     if (pos && !centered) { setFly({ lat: pos.lat, lng: pos.lng }); setCentered(true); }
@@ -87,6 +91,8 @@ export default function MainMap() {
         picked={mode === "request" ? picked : null}
         flyTo={fly}
         onPick={mode === "request" ? (p) => { setPicked(p); setResults([]); } : undefined}
+        streams={streams}
+        onStreamClick={(st) => router.push(`/live/${st.id}`)}
         onTaskClick={(t) => { if (mode === "earn") setFocus(t); else router.push(`/task/${t.id}`); }}
       />
 
@@ -163,6 +169,7 @@ export default function MainMap() {
                     <Button variant="ghost" disabled={!pos} onClick={() => { if (pos) { const p = { lat: pos.lat, lng: pos.lng }; setPicked(p); setFly(p); } }}><LocateFixed className="size-4" />Near me</Button>
                     <Button variant="ghost" onClick={() => setMode("earn")}>Earn instead</Button>
                   </div>
+                  {streams.length > 0 && <LiveNow streams={streams} me={w.address} pos={pos} />}
                   <div className="mt-4 text-xs text-dim">{open.length} open request{open.length === 1 ? "" : "s"} on the network right now</div>
                 </div>
               )}
@@ -177,6 +184,8 @@ export default function MainMap() {
                 <span className="text-sm tabular text-muted">{nearby.length}</span>
               </div>
               {tasksError && <div className="mt-3"><ErrorNote>{tasksError}</ErrorNote></div>}
+              {channelsConfigured && <div className="mt-4"><GoLive pos={pos} onNeedWallet={() => setConnect(true)} /></div>}
+              {streams.some((st) => st.broadcaster.toLowerCase() === w.address?.toLowerCase()) && <LiveNow streams={streams.filter((st) => st.broadcaster.toLowerCase() === w.address?.toLowerCase())} me={w.address} pos={pos} />}
               <div className="mt-4 space-y-2">
                 {nearby.length === 0 && (
                   <div className="rounded-2xl border border-dashed border-line p-6 text-center text-sm text-muted">
@@ -215,6 +224,30 @@ function MissionCard({ t, d, now, focused, busy, onFocus, onAccept }: { t: Task;
           {t.kind === "live" && <div className="text-xs text-muted tabular">{fmtMON(providerShare(t.ratePerSecond), 5)} / sec</div>}
         </div>
         <Button size="sm" loading={busy} onClick={(e) => { e.stopPropagation(); onAccept(); }}>Accept Mission</Button>
+      </div>
+    </div>
+  );
+}
+
+function LiveNow({ streams, me, pos }: { streams: Stream[]; me?: string | null; pos: { lat: number; lng: number } | null }) {
+  return (
+    <div className="mt-4">
+      <div className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-live"><Radio className="size-3.5" />Live now</div>
+      <div className="space-y-2">
+        {streams.map((st) => {
+          const yours = st.broadcaster.toLowerCase() === me?.toLowerCase();
+          return (
+            <Link key={st.id.toString()} href={`/live/${st.id}`} className="flex items-center gap-3 rounded-2xl border border-line bg-panel-2 p-3 hover:border-line-2">
+              <span className="live-dot" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium">{st.description}</div>
+                <div className="text-xs text-muted">{yours ? "Your stream" : short(st.broadcaster)} · {fmtMON(st.ratePerSecond, 4)} MON/s{pos ? ` · ${fmtDistance(distanceKm(pos, st))}` : ""}</div>
+              </div>
+              <span className="flex items-center gap-1 text-xs tabular text-muted"><Users className="size-3.5" />{st.activeViewers}</span>
+              <ChevronRight className="size-4 text-muted" />
+            </Link>
+          );
+        })}
       </div>
     </div>
   );

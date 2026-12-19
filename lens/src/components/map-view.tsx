@@ -2,11 +2,13 @@
 import L from "leaflet";
 import { useEffect } from "react";
 import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import type { Stream } from "@/lib/channels";
 import type { Task } from "@/lib/tasks";
 
 export type LatLng = { lat: number; lng: number };
 
 const pin = (cls: string) => L.divIcon({ className: "", html: `<div class="lens-pin ${cls}"><span class="ring"></span><span class="dot"></span></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });
+const chIcon = (n: number) => L.divIcon({ className: "", html: `<div class="lens-pin live"><span class="ring"></span><span class="dot"></span><span class="lens-badge">${n}</span></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });
 const meIcon = L.divIcon({ className: "", html: `<div class="lens-me"></div>`, iconSize: [16, 16], iconAnchor: [8, 8] });
 const targetIcon = L.divIcon({ className: "", html: `<div class="lens-target"></div>`, iconSize: [22, 22], iconAnchor: [11, 11] });
 
@@ -32,6 +34,8 @@ export default function MapView({
   flyTo,
   onPick,
   onTaskClick,
+  streams = [],
+  onStreamClick,
   interactive = true,
 }: {
   center: LatLng;
@@ -42,6 +46,8 @@ export default function MapView({
   flyTo?: LatLng | null;
   onPick?: (p: LatLng) => void;
   onTaskClick?: (t: Task) => void;
+  streams?: Stream[];
+  onStreamClick?: (s: Stream) => void;
   interactive?: boolean;
 }) {
   return (
@@ -74,6 +80,9 @@ export default function MapView({
           icon={pin(t.status === "Live" ? "live" : t.kind === "photo" ? "photo" : "")}
           eventHandlers={{ click: () => onTaskClick?.(t) }}
         />
+      ))}
+      {streams.map((st) => (
+        <Marker key={`ch${st.id}`} position={[st.lat, st.lng]} icon={chIcon(st.activeViewers)} zIndexOffset={500} eventHandlers={{ click: () => onStreamClick?.(st) }} />
       ))}
     </MapContainer>
   );

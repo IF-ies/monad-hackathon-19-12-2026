@@ -233,7 +233,7 @@ export function LiveBroadcaster({ task, onSettled }: { task: Task; onSettled: (h
 const CMD_ICON: Record<Cmd, typeof ArrowUp> = { left: ArrowLeft, right: ArrowRight, up: ArrowUp, down: ArrowDown, closer: Plus, back: Minus, hold: Hand, pan: RotateCw };
 
 /** Big, glanceable instruction from the viewer ("human drone"). */
-function CommandOverlay({ command, onDone }: { command: { cmd: Cmd; at: number } | null; onDone: () => void }) {
+export function CommandOverlay({ command, onDone }: { command: { cmd: Cmd; at: number } | null; onDone: () => void }) {
   useEffect(() => {
     if (!command) return;
     const t = setTimeout(onDone, 2600);

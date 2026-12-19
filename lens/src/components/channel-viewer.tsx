@@ -1,0 +1,302 @@
+"use client";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowLeft, ArrowUpRight, Eye, Loader2, LogOut, Users, Wifi, WifiOff } from "lucide-react";
+import type { DataConnection, MediaConnection } from "peerjs";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { encodeFunctionData, formatEther, type Hex } from "viem";
+import { lensChannelsAbi } from "@/lib/channels-abi";
+import { fmtMON, short, txUrl } from "@/lib/chain";
+import {
+  CH_SETTLE_WINDOW, CHANNELS_ADDRESS, channelPeerId, fetchTicket, loadMyTicket, loadViewReceipt, saveMyTicket, saveViewReceipt, settledTx, signView, ticketFromTx, viewerPeerId,
+  type ChMsg, type Stream, type Ticket,
+} from "@/lib/channels";
+import { useNow } from "@/lib/hooks";
+import { createPeer, type Cmd } from "@/lib/rtc";
+import { createSessionKey, hasSessionKey } from "@/lib/session-key";
+import { errMsg, useWallet } from "@/lib/wallet";
+import { Avatar } from "./avatar";
+import { DirectionPad } from "./live-viewer";
+import { Button, Chip, Counter, ErrorNote, TestnetBadge } from "./ui";
+import { ConnectDialog } from "./wallet-button";
+
+const DURATIONS = [30, 60, 120, 300];
+type Conn = "connecting" | "live" | "stalled" | "left";
+
+/** Viewer side of a public stream: join with a deposit, pay by the second while video arrives. */
+export function ChannelViewer({ stream }: { stream: Stream }) {
+  const w = useWallet();
+  const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [secs, setSecs] = useState(60);
+  const [joining, setJoining] = useState(false);
+  const [connect, setConnect] = useState(false);
+  const [err, setErr] = useState<string>();
+
+  // Restore this browser's ticket for the stream (refresh-safe).
+  useEffect(() => {
+    const id = loadMyTicket(stream.id);
+    if (!id) { setChecked(true); return; }
+    fetchTicket(id).then(setTicket).catch(() => {}).finally(() => setChecked(true));
+  }, [stream.id]);
+
+  async function join() {
+    if (!w.address) return setConnect(true);
+    setJoining(true);
+    setErr(undefined);
+    try {
+      const sk = createSessionKey();
+      const hash = await w.sendRaw({
+        to: CHANNELS_ADDRESS,
+        data: encodeFunctionData({ abi: lensChannelsAbi, functionName: "join", args: [stream.id, sk] }),
+        value: stream.ratePerSecond * BigInt(secs),
+      });
+      const id = await ticketFromTx(hash);
+      saveMyTicket(stream.id, id);
+      setTicket(await fetchTicket(id));
+    } catch (e) {
+      setErr(errMsg(e));
+    } finally {
+      setJoining(false);
+    }
+  }
+
+  if (!checked) return <div className="flex h-dvh items-center justify-center"><Loader2 className="size-6 animate-spin text-mint" /></div>;
+  if (ticket && !ticket.closed && hasSessionKey(ticket.sessionKey)) return <Watch stream={stream} ticket={ticket} onClosed={setTicket} />;
+  if (ticket && ticket.closed) return <ViewReceipt stream={stream} ticket={ticket} onAgain={() => setTicket(null)} />;
+
+  const rate = Number(formatEther(stream.ratePerSecond));
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-md flex-col px-5 pb-8 pt-6">
+      <a href="/app" className="mb-6 flex w-fit items-center gap-1.5 text-sm text-muted hover:text-fg"><ArrowLeft className="size-4" />Map</a>
+      <div className="flex items-center justify-between">
+        <span className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold ${stream.live ? "bg-live text-white" : "bg-panel-2 text-muted"}`}>
+          {stream.live && <span className="size-1.5 rounded-full bg-white" />}{stream.live ? "LIVE" : "ENDED"}
+        </span>
+        <TestnetBadge />
+      </div>
+      <h1 className="mt-3 text-2xl font-semibold leading-tight">{stream.description}</h1>
+      <a href={`/u/${stream.broadcaster}`} className="mt-3 flex items-center gap-2 text-sm text-muted hover:text-fg"><Avatar address={stream.broadcaster} size={24} /><span className="font-mono">{short(stream.broadcaster)}</span></a>
+      <div className="mt-5 grid grid-cols-3 gap-3 rounded-2xl border border-line bg-panel p-4 text-center">
+        <div><div className="text-lg font-semibold tabular">{stream.activeViewers}</div><div className="text-[11px] text-muted">watching</div></div>
+        <div><div className="text-lg font-semibold tabular">{stream.viewers}</div><div className="text-[11px] text-muted">joined</div></div>
+        <div><div className="text-lg font-semibold tabular text-mint">{fmtMON(stream.totalEarned)}</div><div className="text-[11px] text-muted">MON earned</div></div>
+      </div>
+
+      {stream.live ? (
+        <>
+          <div className="mt-6 text-sm text-muted">Watch for up to</div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {DURATIONS.map((d) => <Chip key={d} active={secs === d} onClick={() => setSecs(d)}>{d < 60 ? `${d}s` : `${d / 60} min`}</Chip>)}
+          </div>
+          <div className="mt-4 rounded-2xl border border-line bg-panel p-4 text-sm">
+            <div className="flex justify-between"><span className="text-muted">Price</span><span className="tabular">{rate} MON / sec</span></div>
+            <div className="mt-1.5 flex justify-between"><span className="text-muted">Locked in escrow</span><span className="font-semibold tabular">{(rate * secs).toFixed(4)} MON</span></div>
+            <p className="mt-3 text-xs text-dim">You only pay for seconds where video actually reaches you. Leave anytime; the rest is refunded on-chain.</p>
+          </div>
+          <div className="mt-3"><ErrorNote>{err}</ErrorNote></div>
+          <Button size="lg" className="mt-4 w-full" loading={joining} onClick={join}><Eye className="size-4" />{w.address ? "Join & Watch" : "Connect wallet to watch"}</Button>
+        </>
+      ) : (
+        <div className="mt-6 rounded-2xl border border-dashed border-line p-6 text-center text-sm text-muted">This stream has ended.</div>
+      )}
+      <ConnectDialog open={connect} onClose={() => setConnect(false)} />
+    </div>
+  );
+}
+
+function Watch({ stream, ticket, onClosed }: { stream: Stream; ticket: Ticket; onClosed: (t: Ticket) => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const dataRef = useRef<DataConnection | null>(null);
+  const callRef = useRef<MediaConnection | null>(null);
+  const lastTime = useRef(0);
+  const leftRef = useRef(false);
+  const [seconds, setSeconds] = useState(() => loadViewReceipt(ticket.id)?.seconds ?? 0);
+  const secondsRef = useRef(seconds);
+  const [conn, setConn] = useState<Conn>("connecting");
+  const [audience, setAudience] = useState(stream.activeViewers);
+  const [receipts, setReceipts] = useState<{ seconds: number; sig: Hex }[]>([]);
+  const [sentCmd, setSentCmd] = useState<{ cmd: Cmd; at: number } | null>(null);
+  const cmdSeq = useRef(0);
+  const rate = Number(formatEther(stream.ratePerSecond));
+  const send = (m: ChMsg) => { if (dataRef.current?.open) dataRef.current.send(m); };
+
+  useEffect(() => {
+    if (!sentCmd) return;
+    const t = setTimeout(() => setSentCmd(null), 1500);
+    return () => clearTimeout(t);
+  }, [sentCmd]);
+
+  const leave = useCallback(() => {
+    if (leftRef.current) return;
+    leftRef.current = true;
+    setConn("left");
+    if (dataRef.current?.open) dataRef.current.send({ type: "leave", seconds: secondsRef.current } satisfies ChMsg);
+    setTimeout(() => callRef.current?.close(), 300);
+  }, []);
+
+  // Connect to the broadcaster and keep retrying while we are watching.
+  useEffect(() => {
+    let peer: Awaited<ReturnType<typeof createPeer>> | null = null;
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const retry = () => { if (!timer && !closed && !leftRef.current) timer = setTimeout(() => { timer = null; dial(); }, 3000); };
+    const dial = () => {
+      if (!peer || closed || leftRef.current || dataRef.current?.open) return;
+      const c = peer.connect(channelPeerId(stream.id), { reliable: true, metadata: { ticketId: ticket.id.toString() } });
+      dataRef.current = c;
+      c.on("data", (raw) => {
+        const m = raw as ChMsg;
+        if (m.type === "audience") setAudience(m.n);
+        else if (m.type === "end") leave();
+      });
+      c.on("close", () => { if (!leftRef.current) { setConn("stalled"); retry(); } });
+    };
+    (async () => {
+      peer = await createPeer(viewerPeerId(ticket.id));
+      if (closed) return peer.destroy();
+      peer.on("open", dial);
+      peer.on("error", (e) => { if (e.type === "peer-unavailable") { setConn((s) => (s === "left" ? s : "stalled")); retry(); } });
+      peer.on("disconnected", () => { if (!closed) peer?.reconnect(); });
+      peer.on("call", (call) => {
+        if (call.peer !== channelPeerId(stream.id)) return call.close();
+        callRef.current?.close();
+        callRef.current = call;
+        call.answer();
+        call.on("stream", (ms) => { if (videoRef.current) { videoRef.current.srcObject = ms; videoRef.current.play().catch(() => {}); } });
+      });
+    })();
+    return () => { closed = true; if (timer) clearTimeout(timer); peer?.destroy(); };
+  }, [stream.id, ticket.id, leave]);
+
+  // Metering: a second is billed only if new frames arrived during it.
+  useEffect(() => {
+    const t = setInterval(async () => {
+      if (leftRef.current) return;
+      const v = videoRef.current;
+      const advancing = !!v && v.readyState >= 2 && !v.paused && v.currentTime - lastTime.current > 0.4;
+      if (v) lastTime.current = v.currentTime;
+      if (!advancing || !dataRef.current?.open) { setConn((s) => (s === "live" ? "stalled" : s)); return; }
+      setConn("live");
+      const next = secondsRef.current + 1;
+      if (next > ticket.maxSeconds) return leave();
+      secondsRef.current = next;
+      setSeconds(next);
+      const sig = await signView(ticket.sessionKey, ticket.id, next);
+      saveViewReceipt(ticket.id, { seconds: next, sig });
+      send({ type: "receipt", seconds: next, sig });
+      setReceipts((r) => [{ seconds: next, sig }, ...r].slice(0, 4));
+      if (next === ticket.maxSeconds) leave();
+    }, 1000);
+    return () => clearInterval(t);
+  }, [ticket.id, ticket.sessionKey, ticket.maxSeconds, leave]);  
+
+  // After leaving, wait for the broadcaster's settlement on-chain.
+  useEffect(() => {
+    if (conn !== "left") return;
+    const t = setInterval(async () => {
+      const fresh = await fetchTicket(ticket.id).catch(() => null);
+      if (fresh?.closed) onClosed(fresh);
+    }, 2000);
+    return () => clearInterval(t);
+  }, [conn, ticket.id, onClosed]);
+
+  const spent = seconds * rate;
+  const deposit = Number(formatEther(ticket.deposit));
+  if (conn === "left") return <AwaitSettlement stream={stream} ticket={ticket} seconds={seconds} onClosed={onClosed} />;
+
+  return (
+    <div className="flex h-dvh flex-col bg-ink md:flex-row">
+      <div className="relative flex-1 bg-black">
+        <video ref={videoRef} playsInline muted autoPlay className="absolute inset-0 h-full w-full object-contain" />
+        {conn !== "live" && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted">
+            {conn === "stalled" ? <WifiOff className="size-6 text-warn" /> : <Loader2 className="size-6 animate-spin text-mint" />}
+            <div className="text-sm">{conn === "connecting" ? "Connecting to the broadcaster…" : "Broadcaster offline — billing paused"}</div>
+          </div>
+        )}
+        {conn === "live" && <DirectionPad onCmd={(cmd) => { send({ type: "cmd", cmd }); setSentCmd({ cmd, at: ++cmdSeq.current }); }} sent={sentCmd} />}
+        <div className="absolute left-4 right-4 top-[max(16px,env(safe-area-inset-top))] flex items-center gap-2">
+          {conn === "live" ? <span className="flex items-center gap-1.5 rounded-lg bg-live px-2 py-1 text-xs font-semibold text-white"><span className="size-1.5 rounded-full bg-white" />LIVE</span> : <span className="rounded-lg bg-panel/80 px-2 py-1 text-xs text-muted">STANDBY</span>}
+          <span className="flex items-center gap-1 rounded-lg bg-panel/80 px-2 py-1 text-xs tabular"><Users className="size-3.5" />{audience}</span>
+          <span className="ml-auto flex items-center gap-1 rounded-lg bg-panel/80 px-2 py-1 text-xs text-muted">{conn === "live" ? <Wifi className="size-3.5 text-mint" /> : <WifiOff className="size-3.5" />}</span>
+        </div>
+      </div>
+      <motion.aside initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="border-t border-line bg-panel p-5 pb-[max(20px,env(safe-area-inset-bottom))] md:w-[380px] md:border-l md:border-t-0">
+        <div className="flex items-center justify-between"><span className="text-xs uppercase tracking-wider text-muted">Public stream</span><TestnetBadge /></div>
+        <div className="mt-1 line-clamp-2 text-sm">{stream.description}</div>
+        <div className="mt-4 grid grid-cols-2 gap-4">
+          <div><div className="text-[11px] uppercase tracking-wider text-muted">Spent</div><div className="mt-1 text-3xl font-semibold"><Counter value={spent} /></div><div className="text-xs text-dim">MON · {seconds}s</div></div>
+          <div><div className="text-[11px] uppercase tracking-wider text-muted">Left</div><div className="mt-1 text-3xl font-semibold text-mint"><Counter value={deposit - spent} /></div><div className="text-xs text-dim">of {deposit.toFixed(4)} MON</div></div>
+        </div>
+        <div className="mt-4 h-[92px] overflow-hidden rounded-xl border border-line bg-ink/60 p-3 font-mono text-[11.5px]">
+          {receipts.length === 0 && <div className="pt-5 text-center text-dim">Signed receipts start when video arrives</div>}
+          <AnimatePresence initial={false}>
+            {receipts.map((r, i) => (
+              <motion.div key={r.seconds} layout initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1 - i * 0.2, y: 0 }} className="flex gap-2 py-[2px]">
+                <span className={i === 0 ? "text-mint" : "text-muted"}>✓</span><span className="w-9 text-muted">#{r.seconds}</span><span className="tabular">{(r.seconds * rate).toFixed(4)} MON</span><span className="ml-auto text-dim">{r.sig.slice(0, 8)}…</span>
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
+        <Button variant="danger" size="lg" className="mt-4 w-full" onClick={leave}><LogOut className="size-4" />Leave Stream</Button>
+        <p className="mt-2 text-center text-[11px] text-dim">The broadcaster settles your seconds on Monad when you leave.</p>
+      </motion.aside>
+    </div>
+  );
+}
+
+function AwaitSettlement({ stream, ticket, seconds, onClosed }: { stream: Stream; ticket: Ticket; seconds: number; onClosed: (t: Ticket) => void }) {
+  const w = useWallet();
+  const now = useNow(1000) / 1000;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const deadline = Math.min(ticket.joinedAt + ticket.maxSeconds + CH_SETTLE_WINDOW, stream.endedAt ? stream.endedAt + CH_SETTLE_WINDOW : Infinity);
+  const canReclaim = now > deadline;
+  async function reclaim() {
+    setBusy(true);
+    setErr(undefined);
+    try {
+      await w.sendRaw({ to: CHANNELS_ADDRESS, data: encodeFunctionData({ abi: lensChannelsAbi, functionName: "reclaim", args: [ticket.id] }), value: 0n });
+      onClosed(await fetchTicket(ticket.id));
+    } catch (e) {
+      setErr(errMsg(e));
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
+      <Loader2 className="size-8 animate-spin text-mint" />
+      <div className="text-lg font-semibold">Settling your {seconds}s on Monad…</div>
+      <p className="text-sm text-muted">The broadcaster submits your last signed receipt. Unused deposit comes back to you automatically.</p>
+      {canReclaim ? (
+        <Button variant="ghost" loading={busy} onClick={reclaim}>Reclaim full deposit</Button>
+      ) : (
+        <p className="text-xs text-dim">If they never settle, you can reclaim everything in {Math.max(0, Math.ceil((deadline - now) / 60))} min.</p>
+      )}
+      <ErrorNote>{err}</ErrorNote>
+    </div>
+  );
+}
+
+function ViewReceipt({ stream, ticket, onAgain }: { stream: Stream; ticket: Ticket; onAgain: () => void }) {
+  const [tx, setTx] = useState<Hex | null>(null);
+  useEffect(() => { settledTx(ticket).then(setTx).catch(() => {}); }, [ticket]);
+  const row = (k: string, v: React.ReactNode, accent = false) => (
+    <div className="flex justify-between py-2"><span className="text-muted">{k}</span><span className={`tabular ${accent ? "font-semibold text-mint" : ""}`}>{v}</span></div>
+  );
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-md flex-col px-5 pb-8 pt-16">
+      <div className="text-xs uppercase tracking-wider text-muted">Payment complete</div>
+      <h1 className="mt-1 text-2xl font-semibold">{stream.description}</h1>
+      <div className="mt-6 divide-y divide-line rounded-2xl border border-line bg-panel px-4 text-sm">
+        {row("Watched", `${ticket.seconds}s`)}
+        {row("Broadcaster earned", `${fmtMON(ticket.paid)} MON`, true)}
+        {row("Platform fee", `${fmtMON(ticket.fee)} MON`)}
+        {row("Refunded to you", `${fmtMON(ticket.refunded)} MON`)}
+      </div>
+      {tx && <a href={txUrl(tx)} target="_blank" rel="noreferrer" className="mt-4 flex items-center justify-between rounded-2xl border border-line bg-panel p-4 font-mono text-sm hover:text-mint">{short(tx, 10)}<ArrowUpRight className="size-4" /></a>}
+      {stream.live && <Button className="mt-6 w-full" onClick={onAgain}><Eye className="size-4" />Watch again</Button>}
+      <a href="/app" className="mt-3 text-center text-sm text-muted hover:text-fg">Back to map</a>
+    </div>
+  );
+}
