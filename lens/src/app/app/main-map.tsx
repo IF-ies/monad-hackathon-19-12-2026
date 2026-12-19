@@ -115,8 +115,8 @@ export default function MainMap() {
           </form>
           {results.length > 0 && (
             <div className="mt-1.5 overflow-hidden rounded-xl border border-line bg-panel">
-              {results.map((r) => (
-                <button key={r.name} onClick={() => { const p = { lat: r.lat, lng: r.lng }; setPicked(p); setFly(p); setResults([]); }} className="flex w-full items-start gap-2 px-3 py-2.5 text-left text-sm hover:bg-panel-2">
+              {results.map((r, i) => (
+                <button key={i} onClick={() => { const p = { lat: r.lat, lng: r.lng }; setPicked(p); setFly(p); setResults([]); }} className="flex w-full items-start gap-2 px-3 py-2.5 text-left text-sm hover:bg-panel-2">
                   <MapPin className="mt-0.5 size-4 shrink-0 text-muted" /><span className="line-clamp-2">{r.name}</span>
                 </button>
               ))}

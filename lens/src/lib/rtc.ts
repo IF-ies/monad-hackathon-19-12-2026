@@ -20,7 +20,14 @@ export async function iceServers(): Promise<RTCIceServer[]> {
 export async function createPeer(id: string) {
   const { default: Peer } = await import("peerjs");
   const ice = await iceServers();
-  return new Peer(id, { config: { iceServers: ice }, debug: 1 });
+  const peer = new Peer(id, { config: { iceServers: ice }, debug: 1 });
+  const log = (...a: unknown[]) => console.info("[lens-rtc]", id.slice(-6), ...a);
+  peer.on("open", (pid) => log("open", pid));
+  peer.on("error", (e) => log("error", e.type, e.message));
+  peer.on("disconnected", () => log("disconnected"));
+  peer.on("connection", (c) => log("data from", c.peer));
+  peer.on("call", (c) => log("call from", c.peer));
+  return peer;
 }
 
 export type Msg =

@@ -141,10 +141,13 @@ export function LiveBroadcaster({ task, onSettled }: { task: Task; onSettled: (h
     }
   }
 
-  useEffect(() => () => {
+  useEffect(() => {
+    stopRef.current = false;
+    return () => {
     stopRef.current = true;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     peerRef.current?.destroy();
+    };
   }, []);
 
   useEffect(() => {
@@ -206,7 +209,7 @@ export function LiveBroadcaster({ task, onSettled }: { task: Task; onSettled: (h
           <div className="mt-1 text-xs text-dim">MON secured by {secs} signed receipt{secs === 1 ? "" : "s"} · max {maxEarn.toFixed(4)}</div>
         </div>
         <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-panel-2">
-          <motion.div className="h-full bg-mint" animate={{ width: `${(secs / task.maxDuration) * 100}%` }} transition={{ duration: 0.6 }} />
+          <motion.div className="h-full bg-mint" initial={{ width: 0 }} animate={{ width: `${(secs / task.maxDuration) * 100}%` }} transition={{ duration: 0.6 }} />
         </div>
         <div className="mt-4"><ErrorNote>{err}</ErrorNote></div>
         {state === "idle" ? (

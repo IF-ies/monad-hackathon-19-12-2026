@@ -3,12 +3,18 @@ import { createPublicClient, defineChain, fallback, formatEther, http, type Addr
 // Several public RPCs with automatic failover: the official one gets rate-limited under hackathon load.
 export const RPC_URLS = [
   ...(process.env.NEXT_PUBLIC_RPC_URL ? [process.env.NEXT_PUBLIC_RPC_URL] : []),
+  "https://monad-testnet.drpc.org",
   "https://rpc-testnet.monadinfra.com",
   "https://testnet-rpc.monad.xyz",
-  "https://monad-testnet.drpc.org",
 ];
 export const RPC_URL = RPC_URLS[0];
-export const rpcTransport = () => fallback(RPC_URLS.map((u) => http(u, { retryCount: 1, retryDelay: 300, batch: { wait: 30 } })), { rank: false, retryCount: 2 });
+export const rpcTransport = () =>
+  fallback(RPC_URLS.map((u) => http(u, { retryCount: 1, retryDelay: 300 })), {
+    rank: false,
+    retryCount: 2,
+    // Rate-limited public RPCs sometimes answer with JSON-RPC errors instead of HTTP 429: fail over on those too.
+    shouldThrow: (err: Error) => /reverted|insufficient funds|nonce too low|already known|user rejected/i.test(err.message),
+  });
 export const EXPLORER = "https://testnet.monadvision.com";
 
 export const monadTestnet = defineChain({
