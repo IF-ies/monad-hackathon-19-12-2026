@@ -1,0 +1,6 @@
+.env*
+node_modules
+.next
+contracts/out
+contracts/cache
+.claude

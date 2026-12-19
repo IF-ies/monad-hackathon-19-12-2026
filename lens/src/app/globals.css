@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #08090a;
+  --color-panel: #111315;
+  --color-panel-2: #17191c;
+  --color-line: #23262b;
+  --color-line-2: #2e3238;
+  --color-fg: #eceef0;
+  --color-muted: #8b919a;
+  --color-dim: #5b616a;
+  --color-mint: #5cffb1;
+  --color-mint-dim: #1f4d38;
+  --color-live: #ff4d5e;
+  --color-warn: #ffc65c;
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html, body { background: var(--color-ink); color: var(--color-fg); }
+body { font-family: var(--font-sans), system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+* { scrollbar-width: thin; scrollbar-color: #2e3238 transparent; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* Leaflet dark polish */
+.leaflet-container { background: #0b0c0e !important; font-family: inherit; }
+.leaflet-control-attribution { background: rgba(8,9,10,.7) !important; color: #5b616a !important; font-size: 10px !important; }
+.leaflet-control-attribution a { color: #8b919a !important; }
+.leaflet-control-zoom { display: none; }
+.leaflet-div-icon { background: transparent; border: none; }
+
+/* Task markers */
+.lens-pin { position: relative; width: 18px; height: 18px; }
+.lens-pin .dot { position: absolute; inset: 3px; border-radius: 999px; background: var(--color-mint); box-shadow: 0 0 0 3px #08090a; }
+.lens-pin .ring { position: absolute; inset: -10px; border-radius: 999px; border: 1.5px solid var(--color-mint); animation: lens-pulse 2.2s ease-out infinite; opacity: 0; }
+.lens-pin.photo .dot { background: #fff; }
+.lens-pin.photo .ring { border-color: #fff; }
+.lens-pin.live .dot { background: var(--color-live); }
+.lens-pin.live .ring { border-color: var(--color-live); }
+.lens-me { width: 16px; height: 16px; border-radius: 999px; background: #4d9bff; box-shadow: 0 0 0 3px #08090a, 0 0 0 9px rgba(77,155,255,.18); }
+.lens-target { width: 22px; height: 22px; border-radius: 999px; border: 2px solid var(--color-mint); background: rgba(92,255,177,.15); box-shadow: 0 0 0 3px #08090a; }
+@keyframes lens-pulse { 0% { transform: scale(.35); opacity: .9; } 100% { transform: scale(1.6); opacity: 0; } }
+
+/* Radar */
+.radar-ring { position: absolute; left: 50%; top: 50%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 999px; border: 1.5px solid var(--color-mint); animation: radar 3s ease-out infinite; opacity: 0; }
+@keyframes radar { 0% { transform: scale(.2); opacity: .8; } 100% { transform: scale(3.2); opacity: 0; } }
+
+.live-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--color-live); animation: blink 1.2s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .35; } }
