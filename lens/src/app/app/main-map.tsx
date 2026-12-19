@@ -53,6 +53,7 @@ export default function MainMap() {
   }, [picked]);
 
   const open = useMemo(() => tasks.filter((t) => t.status === "Open" && t.acceptDeadline > now), [tasks, now]);
+  const done = useMemo(() => tasks.filter((t) => t.status === "Completed"), [tasks]);
   const mine = useMemo(
     () => (w.address ? tasks.filter((t) => isActive(t) && [t.requester, t.provider].some((a) => a.toLowerCase() === w.address!.toLowerCase())) : []),
     [tasks, w.address]
@@ -91,7 +92,7 @@ export default function MainMap() {
         center={center}
         zoom={16}
         me={pos}
-        tasks={mode === "earn" ? open : [...open, ...mine.filter((t) => t.status !== "Open")]}
+        tasks={mode === "earn" ? open : [...done, ...open, ...mine.filter((t) => t.status !== "Open")]}
         picked={mode === "request" ? picked : null}
         flyTo={fly}
         onPick={mode === "request" ? (p) => { setPicked(p); setResults([]); } : undefined}
