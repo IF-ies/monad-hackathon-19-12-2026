@@ -118,13 +118,20 @@ const rcKey = (ticketId: bigint) => `lens.ch.rc.${CHANNELS_ADDRESS}.${ticketId}`
 export const saveViewReceipt = (ticketId: bigint, r: { seconds: number; sig: Hex }) => localStorage.setItem(rcKey(ticketId), JSON.stringify(r));
 export const loadViewReceipt = (ticketId: bigint): { seconds: number; sig: Hex } | null => { const v = localStorage.getItem(rcKey(ticketId)); return v ? JSON.parse(v) : null; };
 
+/** Ephemeral live chat: relayed by the broadcaster over the existing data channels, never stored. */
+export type ChatLine = { id: string; from: string; host?: boolean; system?: boolean; text: string };
+export const cleanChat = (t: unknown) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+
 export type ChMsg =
   | { type: "receipt"; seconds: number; sig: Hex }
   | { type: "cmd"; cmd: import("./rtc").Cmd }
   | { type: "leave"; seconds: number }
   | { type: "end" }
   | { type: "settled"; hash: Hex }
-  | { type: "audience"; n: number };
+  | { type: "audience"; n: number }
+  | { type: "chat"; text: string }
+  | { type: "chatmsg"; line: ChatLine }
+  | { type: "chathistory"; lines: ChatLine[] };
 
 export function useStreams(intervalMs = 5000) {
   const [streams, setStreams] = useState<Stream[]>([]);

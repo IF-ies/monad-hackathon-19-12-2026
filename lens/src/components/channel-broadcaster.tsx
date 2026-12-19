@@ -7,13 +7,15 @@ import { encodeFunctionData, formatEther, type Hex } from "viem";
 import { lensChannelsAbi } from "@/lib/channels-abi";
 import { fmtMON, short, txUrl } from "@/lib/chain";
 import {
-  CHANNELS_ADDRESS, channelPeerId, fetchStreamTickets, fetchTicket, loadViewReceipt, saveViewReceipt, verifyView, viewerPeerId,
+  CHANNELS_ADDRESS, channelPeerId, cleanChat, type ChatLine, fetchStreamTickets, fetchTicket, loadViewReceipt, saveViewReceipt, verifyView, viewerPeerId,
   type ChMsg, type Stream, type Ticket,
 } from "@/lib/channels";
+import { policyViolation } from "@/lib/policy";
 import { createPeer, type Cmd } from "@/lib/rtc";
 import { errMsg, useWallet } from "@/lib/wallet";
 import { Avatar } from "./avatar";
 import { CommandOverlay } from "./live-broadcaster";
+import { ChatInput, ChatOverlay } from "./stream-chat";
 import { Button, Counter, ErrorNote, TestnetBadge } from "./ui";
 
 type VState = "connecting" | "watching" | "settling" | "paid" | "failed";
@@ -37,12 +39,25 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
   const [command, setCommand] = useState<{ cmd: Cmd; at: number } | null>(null);
   const clearCommand = useCallback(() => setCommand(null), []);
   const [err, setErr] = useState<string>();
+  const [chat, setChat] = useState<ChatLine[]>([]);
+  const chatRef = useRef<ChatLine[]>([]);
+  const lastChat = useRef(new Map<string, number>());
+
+  /** Add a line locally and relay it to every connected viewer. */
+  const postChat = useCallback((line: Omit<ChatLine, "id">) => {
+    const full = { ...line, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` };
+    chatRef.current = [...chatRef.current, full].slice(-50);
+    setChat(chatRef.current);
+    conns.current.forEach(({ data }) => { if (data.open) data.send({ type: "chatmsg", line: full } satisfies ChMsg); });
+  }, []);
 
   const rate = Number(formatEther(stream.ratePerSecond)) * 0.9;
   const list = Object.values(viewers).sort((a, b) => Number(b.ticket.id - a.ticket.id));
   const watching = list.filter((v) => v.state === "watching").length;
   const earned = list.reduce((s, v) => s + v.seconds * rate, 0);
 
+  const viewersRef = useRef(viewers);
+  useEffect(() => { viewersRef.current = viewers; }, [viewers]);
   const patch = useCallback((id: string, p: Partial<Viewer>) => setViewers((all) => (all[id] ? { ...all, [id]: { ...all[id], ...p } } : all)), []);
   const broadcast = (m: ChMsg) => conns.current.forEach(({ data }) => { if (data.open) data.send(m); });
 
@@ -86,8 +101,10 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
       });
       settleViewer(id);
       broadcast({ type: "audience", n: conns.current.size });
+      const v = viewersRef.current[id];
+      if (v) postChat({ from: v.ticket.viewer, system: true, text: `${short(v.ticket.viewer)} left` });
     },
-    [settleViewer]  
+    [settleViewer, postChat]  
   );
 
   async function goLive() {
@@ -123,6 +140,8 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
           conns.current.set(id, { data: c, call });
           patch(id, { state: "watching" });
           broadcast({ type: "audience", n: conns.current.size });
+          c.send({ type: "chathistory", lines: chatRef.current.slice(-20) } satisfies ChMsg);
+          postChat({ from: t.viewer, system: true, text: `${short(t.viewer)} joined` });
         };
         if (c.open) startCall();
         else c.on("open", startCall);
@@ -140,6 +159,12 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
             navigator.vibrate?.(120);
           } else if (m.type === "leave") {
             dropViewer(id);
+          } else if (m.type === "chat") {
+            const text = cleanChat(m.text);
+            const now = Date.now();
+            if (!text || policyViolation(text) || now - (lastChat.current.get(id) ?? 0) < 700) return; // moderation + flood guard
+            lastChat.current.set(id, now);
+            postChat({ from: t.viewer, text });
           }
         });
         c.on("close", () => { if (conns.current.get(id)?.data === c) dropViewer(id); });
@@ -210,6 +235,7 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
       <div className="relative min-h-[45dvh] flex-1 bg-black">
         <video ref={videoRef} playsInline muted autoPlay className={`absolute inset-0 h-full w-full object-cover ${facing === "user" ? "-scale-x-100" : ""}`} />
         <CommandOverlay command={command} onDone={clearCommand} />
+        {live && <ChatOverlay lines={chat} />}
         {!live && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-8 text-center">
             <div className="flex size-16 items-center justify-center rounded-2xl bg-mint/10"><Camera className="size-7 text-mint" /></div>
@@ -269,6 +295,7 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
           </AnimatePresence>
         </div>
 
+        {live && <div className="mt-3"><ChatInput onSend={(text) => postChat({ from: stream.broadcaster, host: true, text })} /></div>}
         <div className="mt-3"><ErrorNote>{err}</ErrorNote></div>
         {!live ? (
           <Button size="lg" className="mt-3 w-full" loading={starting} onClick={goLive}><Camera className="size-4" />Go Live</Button>

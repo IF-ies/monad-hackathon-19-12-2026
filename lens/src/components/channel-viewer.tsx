@@ -8,7 +8,7 @@ import { lensChannelsAbi } from "@/lib/channels-abi";
 import { fmtMON, short, txUrl } from "@/lib/chain";
 import {
   CH_SETTLE_WINDOW, CHANNELS_ADDRESS, channelPeerId, fetchTicket, loadMyTicket, loadViewReceipt, saveMyTicket, saveViewReceipt, settledTx, signView, ticketFromTx, viewerPeerId,
-  type ChMsg, type Stream, type Ticket,
+  type ChatLine, type ChMsg, type Stream, type Ticket,
 } from "@/lib/channels";
 import { useNow } from "@/lib/hooks";
 import { createPeer, type Cmd } from "@/lib/rtc";
@@ -16,6 +16,7 @@ import { createSessionKey, hasSessionKey } from "@/lib/session-key";
 import { errMsg, useWallet } from "@/lib/wallet";
 import { Avatar } from "./avatar";
 import { DirectionPad } from "./live-viewer";
+import { ChatInput, ChatOverlay } from "./stream-chat";
 import { Button, Chip, Counter, ErrorNote, TestnetBadge } from "./ui";
 import { ConnectDialog } from "./wallet-button";
 
@@ -114,6 +115,7 @@ function Watch({ stream, ticket, onClosed }: { stream: Stream; ticket: Ticket; o
   const secondsRef = useRef(seconds);
   const [conn, setConn] = useState<Conn>("connecting");
   const [audience, setAudience] = useState(stream.activeViewers);
+  const [chat, setChat] = useState<ChatLine[]>([]);
   const [receipts, setReceipts] = useState<{ seconds: number; sig: Hex }[]>([]);
   const [sentCmd, setSentCmd] = useState<{ cmd: Cmd; at: number } | null>(null);
   const cmdSeq = useRef(0);
@@ -147,6 +149,8 @@ function Watch({ stream, ticket, onClosed }: { stream: Stream; ticket: Ticket; o
       c.on("data", (raw) => {
         const m = raw as ChMsg;
         if (m.type === "audience") setAudience(m.n);
+        else if (m.type === "chatmsg") setChat((c) => (c.some((l) => l.id === m.line.id) ? c : [...c, m.line].slice(-50)));
+        else if (m.type === "chathistory") setChat(m.lines.slice(-50));
         else if (m.type === "end") leave();
       });
       c.on("close", () => { if (!leftRef.current) { setConn("stalled"); retry(); } });
@@ -214,6 +218,7 @@ function Watch({ stream, ticket, onClosed }: { stream: Stream; ticket: Ticket; o
             <div className="text-sm">{conn === "connecting" ? "Connecting to the broadcaster…" : "Broadcaster offline — billing paused"}</div>
           </div>
         )}
+        <ChatOverlay lines={chat} me={ticket.viewer} />
         {conn === "live" && <DirectionPad onCmd={(cmd) => { send({ type: "cmd", cmd }); setSentCmd({ cmd, at: ++cmdSeq.current }); }} sent={sentCmd} />}
         <div className="absolute left-4 right-4 top-[max(16px,env(safe-area-inset-top))] flex items-center gap-2">
           {conn === "live" ? <span className="flex items-center gap-1.5 rounded-lg bg-live px-2 py-1 text-xs font-semibold text-white"><span className="size-1.5 rounded-full bg-white" />LIVE</span> : <span className="rounded-lg bg-panel/80 px-2 py-1 text-xs text-muted">STANDBY</span>}
@@ -238,7 +243,8 @@ function Watch({ stream, ticket, onClosed }: { stream: Stream; ticket: Ticket; o
             ))}
           </AnimatePresence>
         </div>
-        <Button variant="danger" size="lg" className="mt-4 w-full" onClick={leave}><LogOut className="size-4" />Leave Stream</Button>
+        <div className="mt-4"><ChatInput disabled={conn !== "live"} onSend={(text) => send({ type: "chat", text })} /></div>
+        <Button variant="danger" size="lg" className="mt-3 w-full" onClick={leave}><LogOut className="size-4" />Leave Stream</Button>
         <p className="mt-2 text-center text-[11px] text-dim">The broadcaster settles your seconds on Monad when you leave.</p>
       </motion.aside>
     </div>
