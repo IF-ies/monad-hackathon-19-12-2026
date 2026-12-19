@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { CreateRequest } from "@/components/create-request";
 import { GoLive } from "@/components/go-live";
+import { useGateFix } from "@/components/location-gate";
 import type { LatLng } from "@/components/map-view";
 import { Button, ErrorNote, Logo, Sheet } from "@/components/ui";
 import { ConnectDialog, WalletButton } from "@/components/wallet-button";
@@ -17,14 +18,15 @@ import { distanceKm, fmtDistance, isActive, providerShare, type Task } from "@/l
 import { errMsg, useWallet } from "@/lib/wallet";
 
 const MapView = dynamic(() => import("@/components/map-view"), { ssr: false, loading: () => <div className="absolute inset-0 bg-ink" /> });
-const FALLBACK: LatLng = { lat: 41.0082, lng: 28.9784 };
 
 export default function MainMap() {
   const params = useSearchParams();
   const router = useRouter();
   const w = useWallet();
   const [mode, setMode] = useState<"request" | "earn">(params.get("mode") === "earn" ? "earn" : "request");
-  const { pos, error: geoError } = useGeolocation(true);
+  const gateFix = useGateFix();
+  const { pos: livePos, error: geoError } = useGeolocation(true);
+  const pos = livePos ?? gateFix; // start from the fix the location gate already has, no waiting
   const { tasks, error: tasksError } = useTasks(4000);
   const now = useNow(5000) / 1000;
   const [picked, setPicked] = useState<LatLng | null>(null);
@@ -51,7 +53,6 @@ export default function MainMap() {
   }, [picked]);
 
   const open = useMemo(() => tasks.filter((t) => t.status === "Open" && t.acceptDeadline > now), [tasks, now]);
-  const done = useMemo(() => tasks.filter((t) => t.status === "Completed"), [tasks]);
   const mine = useMemo(
     () => (w.address ? tasks.filter((t) => isActive(t) && [t.requester, t.provider].some((a) => a.toLowerCase() === w.address!.toLowerCase())) : []),
     [tasks, w.address]
@@ -81,14 +82,16 @@ export default function MainMap() {
     }
   }
 
-  const center = pos ? { lat: pos.lat, lng: pos.lng } : FALLBACK;
+  // The location gate guarantees a fix before this page renders, so the map opens where the user is.
+  const [center] = useState<LatLng>(() => (pos ? { lat: pos.lat, lng: pos.lng } : { lat: 0, lng: 0 }));
 
   return (
     <main className="relative h-dvh w-full overflow-hidden">
       <MapView
         center={center}
+        zoom={16}
         me={pos}
-        tasks={mode === "earn" ? open : [...done, ...open, ...mine.filter((t) => t.status !== "Open")]}
+        tasks={mode === "earn" ? open : [...open, ...mine.filter((t) => t.status !== "Open")]}
         picked={mode === "request" ? picked : null}
         flyTo={fly}
         onPick={mode === "request" ? (p) => { setPicked(p); setResults([]); } : undefined}

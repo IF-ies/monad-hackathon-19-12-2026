@@ -37,13 +37,6 @@ body { font-family: var(--font-sans), system-ui, sans-serif; -webkit-tap-highlig
 .lens-pin.photo .ring { border-color: #fff; }
 .lens-pin.live .dot { background: var(--color-live); }
 .lens-pin.live .ring { border-color: var(--color-live); }
-.lens-pin.done .dot { background: #8a8f98; }
-.lens-pin.done .ring { display: none; }
-.leaflet-tooltip.lens-label { display: flex; flex-direction: column; gap: 1px; padding: 4px 8px; border: 1px solid rgba(255,255,255,.12); border-radius: 8px; background: rgba(8,9,10,.88); color: #fff; font: 500 11px/1.3 var(--font-geist-sans), sans-serif; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
-.leaflet-tooltip.lens-label::before { border-top-color: rgba(8,9,10,.88); }
-.leaflet-tooltip.lens-label b { font-weight: 600; }
-.leaflet-tooltip.lens-label span { color: #a1a7b0; font-size: 10px; }
-.leaflet-tooltip.lens-label.done { opacity: .75 !important; }
 .lens-badge { position: absolute; left: 13px; top: -12px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--color-live); color: #fff; font: 600 11px/18px var(--font-geist-sans), sans-serif; text-align: center; box-shadow: 0 0 0 2px #08090a; }
 .lens-me { width: 16px; height: 16px; border-radius: 999px; background: #4d9bff; box-shadow: 0 0 0 3px #08090a, 0 0 0 9px rgba(77,155,255,.18); }
 .lens-target { width: 22px; height: 22px; border-radius: 999px; border: 2px solid var(--color-mint); background: rgba(92,255,177,.15); box-shadow: 0 0 0 3px #08090a; }
