@@ -1,0 +1,60 @@
+DAYCARE (MONAD TESTNET) KURULUM ÖZETİ
+=====================================
+
+1. KURULANLAR VE KLASÖR YAPISI
+- Sistem: Node.js LTS v26.15.1 ve npm 11.21.3 (winget ile kuruldu)
+- Kontrat paketleri: hardhat@2 (2.30.0), @nomicfoundation/hardhat-toolbox@hh2, dotenv
+- Web paketleri: Vite 8.4.4, React, viem 2.58.14 (monadTestnet zinciri dahil)
+
+daycare\
+  contracts\
+    contracts\Daycare.sol
+    scripts\deploy.js
+    hardhat.config.js, package.json, .gitignore, .env (git-ignored)
+  web\
+    index.html, package.json, vite.config.js
+    src\App.jsx, src\main.jsx
+daycare-kurulum.txt
+
+2. SIRASIYLA ÇALIŞTIRILAN KOMUTLAR
+winget install OpenJS.NodeJS.LTS --silent --accept-package-agreements --accept-source-agreements
+$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+node -v
+npm -v
+New-Item -ItemType Directory -Force -Path ".\daycare\contracts"
+Set-Location ".\daycare\contracts"
+npm init -y
+npm i -D hardhat@2 @nomicfoundation/hardhat-toolbox dotenv
+npm install --save-dev "@nomicfoundation/hardhat-toolbox@hh2"
+node -e "const fs = require('fs'); const { Wallet } = require('ethers'); const w = Wallet.createRandom(); fs.writeFileSync('.env', 'PRIVATE_KEY=' + w.privateKey + '\n'); console.log('PUBLIC_ADDRESS=' + w.address);"
+npx hardhat compile
+Set-Location ".."
+npm create -y vite@latest web -- --template react --no-interactive --no-immediate
+Set-Location ".\web"
+npm i
+npm i viem
+npm run build
+
+3. WEB SİTESİNİ ÇALIŞTIRMA
+PowerShell'de npm.ps1 yetki hatası alırsanız önce (yalnızca o pencere için):
+  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+Ardından geliştirme sunucusunu başlatın:
+  cd daycare\web
+  npm run dev
+Tarayıcıda http://localhost:5173 adresini açın.
+
+4. TEST CÜZDANI VE KONTRATI DEPLOY ETME
+Açık Test Cüzdan Adresi: 0x965468382C22C991dCda0831C8565b2a47A64402
+GÜVENLİK: Özel anahtar (PRIVATE_KEY) yalnızca .gitignore ile gizlenen daycare\contracts\.env
+dosyasında saklanmaktadır. Bu anahtarı asla kimseyle paylaşmayın ve Git'e commit etmeyin!
+NOT: Cüzdanda henüz test MON bulunmadığı için kontrat deploy işlemi YAPILMADI.
+İleride deploy etmek için:
+1) blitz.devnads.com veya https://faucet.monad.xyz üzerinden yukarıdaki adrese test MON alın.
+2) cd daycare\contracts
+3) npx hardhat run scripts/deploy.js --network monadTestnet
+
+5. KARŞILAŞILAN HATALAR VE ATLANAN ADIMLAR
+- İlk `npm -v` denemesi Windows PowerShell script politikası nedeniyle engellendi; sisteme kalıcı ayar değişikliği yapmamak için oturumluk `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` kullanıldı.
+- `@nomicfoundation/hardhat-toolbox` (latest) paketi Hardhat 2 ile çalışmadı (`ethers` modülü yüklenmedi); Hardhat'ın resmi uyarısı doğrultusunda `@nomicfoundation/hardhat-toolbox@hh2` kurularak `npx hardhat compile` başarıyla tamamlandı.
+- Talimatlar gereği kontrat deploy işlemi ve `npm run dev` sunucusu çalıştırılmadı (atlandı).
