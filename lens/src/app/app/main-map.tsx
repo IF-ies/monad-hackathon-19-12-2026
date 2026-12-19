@@ -1,6 +1,6 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
-import { Camera, ChevronRight, Clock, History, LocateFixed, MapPin, Search, Video, X } from "lucide-react";
+import { Camera, ChevronRight, Clock, History, Sparkles, LocateFixed, MapPin, Search, Video, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -101,6 +101,7 @@ export default function MainMap() {
           ))}
         </div>
         <div className="flex-1" />
+        <Link href="/moments" className="flex h-9 items-center gap-1.5 rounded-xl border border-line bg-panel/95 px-3 text-sm text-muted backdrop-blur-md hover:text-fg" aria-label="Moments"><Sparkles className="size-4" /><span className="hidden sm:inline">Moments</span></Link>
         <Link href="/history" className="flex size-9 items-center justify-center rounded-xl border border-line bg-panel/95 text-muted backdrop-blur-md hover:text-fg" aria-label="History"><History className="size-4" /></Link>
         <WalletButton />
       </div>

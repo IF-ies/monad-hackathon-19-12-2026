@@ -21,7 +21,10 @@ export default function Welcome() {
       </div>
       <header className="relative flex items-center justify-between">
         <Logo />
-        <Link href="/developers" className="flex items-center gap-1.5 text-sm text-muted hover:text-fg"><Code2 className="size-4" />Human API</Link>
+        <nav className="flex items-center gap-5">
+          <Link href="/moments" className="text-sm text-muted hover:text-fg">Moments</Link>
+          <Link href="/developers" className="flex items-center gap-1.5 text-sm text-muted hover:text-fg"><Code2 className="size-4" />Human API</Link>
+        </nav>
       </header>
 
       <section className="relative mx-auto flex w-full max-w-md flex-1 flex-col justify-center">

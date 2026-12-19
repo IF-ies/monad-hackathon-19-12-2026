@@ -7,6 +7,7 @@ import type { Hex } from "viem";
 import { fmtMON, short, txUrl } from "@/lib/chain";
 import { findTxHash, type Task } from "@/lib/tasks";
 import { useWallet } from "@/lib/wallet";
+import { ShareButtons } from "./share-buttons";
 import { Button, TestnetBadge } from "./ui";
 
 function Row({ label, value, strong, accent }: { label: string; value: string; strong?: boolean; accent?: boolean }) {
@@ -80,6 +81,7 @@ export function PaymentSummary({ task, hint }: { task: Task; hint?: Hex | null }
       </div>
 
       <div className="mt-auto space-y-2 pt-6">
+        {completed && <ShareButtons task={task} role={role} />}
         {hash && (
           <a href={txUrl(hash)} target="_blank" rel="noreferrer">
             <Button size="lg" className="w-full">View on Monad Explorer <ArrowUpRight className="size-4" /></Button>
