@@ -15,7 +15,7 @@ import { createPeer, type Cmd } from "@/lib/rtc";
 import { errMsg, useWallet } from "@/lib/wallet";
 import { Avatar } from "./avatar";
 import { CommandOverlay } from "./live-broadcaster";
-import { ChatInput, ChatOverlay } from "./stream-chat";
+import { ChatInput, ChatList, ChatOverlay } from "./stream-chat";
 import { Button, Counter, ErrorNote, TestnetBadge } from "./ui";
 
 type VState = "connecting" | "watching" | "settling" | "paid" | "failed";
@@ -235,7 +235,7 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
       <div className="relative min-h-[45dvh] flex-1 bg-black">
         <video ref={videoRef} playsInline muted autoPlay className={`absolute inset-0 h-full w-full object-cover ${facing === "user" ? "-scale-x-100" : ""}`} />
         <CommandOverlay command={command} onDone={clearCommand} />
-        {live && <ChatOverlay lines={chat} />}
+        {live && <ChatOverlay lines={chat} className="md:hidden" />}
         {!live && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-8 text-center">
             <div className="flex size-16 items-center justify-center rounded-2xl bg-mint/10"><Camera className="size-7 text-mint" /></div>
@@ -273,7 +273,7 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
           </div>
         </div>
 
-        <div className="mt-4 min-h-0 flex-1 overflow-y-auto rounded-xl border border-line bg-ink/60">
+        <div className="mt-4 min-h-0 flex-1 overflow-y-auto rounded-xl border border-line bg-ink/60 md:max-h-44 md:flex-none">
           {list.length === 0 && <div className="p-5 text-center text-sm text-dim">{live ? "Waiting for viewers to join…" : "Go live to accept viewers"}</div>}
           <AnimatePresence initial={false}>
             {list.map((v) => (
@@ -295,6 +295,7 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
           </AnimatePresence>
         </div>
 
+        {live && <ChatList lines={chat} me={stream.broadcaster} className="mt-3 hidden min-h-0 flex-1 md:flex" />}
         {live && <div className="mt-3"><ChatInput onSend={(text) => postChat({ from: stream.broadcaster, host: true, text })} /></div>}
         <div className="mt-3"><ErrorNote>{err}</ErrorNote></div>
         {!live ? (

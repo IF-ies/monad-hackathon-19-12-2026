@@ -16,7 +16,7 @@ import { createSessionKey, hasSessionKey } from "@/lib/session-key";
 import { errMsg, useWallet } from "@/lib/wallet";
 import { Avatar } from "./avatar";
 import { DirectionPad } from "./live-viewer";
-import { ChatInput, ChatOverlay } from "./stream-chat";
+import { ChatInput, ChatList, ChatOverlay } from "./stream-chat";
 import { Button, Chip, Counter, ErrorNote, TestnetBadge } from "./ui";
 import { ConnectDialog } from "./wallet-button";
 
@@ -218,7 +218,7 @@ function Watch({ stream, ticket, onClosed }: { stream: Stream; ticket: Ticket; o
             <div className="text-sm">{conn === "connecting" ? "Connecting to the broadcaster…" : "Broadcaster offline — billing paused"}</div>
           </div>
         )}
-        <ChatOverlay lines={chat} me={ticket.viewer} />
+        <ChatOverlay lines={chat} me={ticket.viewer} className="md:hidden" />
         {conn === "live" && <DirectionPad onCmd={(cmd) => { send({ type: "cmd", cmd }); setSentCmd({ cmd, at: ++cmdSeq.current }); }} sent={sentCmd} />}
         <div className="absolute left-4 right-4 top-[max(16px,env(safe-area-inset-top))] flex items-center gap-2">
           {conn === "live" ? <span className="flex items-center gap-1.5 rounded-lg bg-live px-2 py-1 text-xs font-semibold text-white"><span className="size-1.5 rounded-full bg-white" />LIVE</span> : <span className="rounded-lg bg-panel/80 px-2 py-1 text-xs text-muted">STANDBY</span>}
@@ -226,14 +226,14 @@ function Watch({ stream, ticket, onClosed }: { stream: Stream; ticket: Ticket; o
           <span className="ml-auto flex items-center gap-1 rounded-lg bg-panel/80 px-2 py-1 text-xs text-muted">{conn === "live" ? <Wifi className="size-3.5 text-mint" /> : <WifiOff className="size-3.5" />}</span>
         </div>
       </div>
-      <motion.aside initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="border-t border-line bg-panel p-5 pb-[max(20px,env(safe-area-inset-bottom))] md:w-[380px] md:border-l md:border-t-0">
+      <motion.aside initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="border-t border-line bg-panel p-5 pb-[max(20px,env(safe-area-inset-bottom))] md:flex md:w-[380px] md:flex-col md:border-l md:border-t-0">
         <div className="flex items-center justify-between"><span className="text-xs uppercase tracking-wider text-muted">Public stream</span><TestnetBadge /></div>
         <div className="mt-1 line-clamp-2 text-sm">{stream.description}</div>
         <div className="mt-4 grid grid-cols-2 gap-4">
           <div><div className="text-[11px] uppercase tracking-wider text-muted">Spent</div><div className="mt-1 text-3xl font-semibold"><Counter value={spent} /></div><div className="text-xs text-dim">MON · {seconds}s</div></div>
           <div><div className="text-[11px] uppercase tracking-wider text-muted">Left</div><div className="mt-1 text-3xl font-semibold text-mint"><Counter value={deposit - spent} /></div><div className="text-xs text-dim">of {deposit.toFixed(4)} MON</div></div>
         </div>
-        <div className="mt-4 h-[92px] overflow-hidden rounded-xl border border-line bg-ink/60 p-3 font-mono text-[11.5px]">
+        <div className="mt-4 h-[92px] shrink-0 overflow-hidden rounded-xl border border-line bg-ink/60 p-3 font-mono text-[11.5px]">
           {receipts.length === 0 && <div className="pt-5 text-center text-dim">Signed receipts start when video arrives</div>}
           <AnimatePresence initial={false}>
             {receipts.map((r, i) => (
@@ -243,6 +243,7 @@ function Watch({ stream, ticket, onClosed }: { stream: Stream; ticket: Ticket; o
             ))}
           </AnimatePresence>
         </div>
+        <ChatList lines={chat} me={ticket.viewer} className="mt-4 hidden min-h-0 flex-1 md:flex" />
         <div className="mt-4"><ChatInput disabled={conn !== "live"} onSend={(text) => send({ type: "chat", text })} /></div>
         <Button variant="danger" size="lg" className="mt-3 w-full" onClick={leave}><LogOut className="size-4" />Leave Stream</Button>
         <p className="mt-2 text-center text-[11px] text-dim">The broadcaster settles your seconds on Monad when you leave.</p>
