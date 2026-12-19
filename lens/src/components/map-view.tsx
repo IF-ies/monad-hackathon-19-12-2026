@@ -34,19 +34,17 @@ function Fly({ to, zoom }: { to?: LatLng | null; zoom?: number }) {
   return null;
 }
 
-const LABEL_MIN_ZOOM = 13;
-// Hides pin labels when zoomed out, and any label overlapping one already shown (active tasks win over completed).
+// Hides any pin label overlapping one already shown (active tasks win over completed).
 function Declutter({ deps }: { deps: unknown }) {
   const map = useMap();
   useEffect(() => {
     const run = () => {
-      const hideAll = map.getZoom() < LABEL_MIN_ZOOM;
       const labels = Array.from(map.getContainer().querySelectorAll<HTMLElement>(".lens-label"));
       labels.sort((a, b) => Number(a.classList.contains("done")) - Number(b.classList.contains("done")));
       const shown: DOMRect[] = [];
       for (const el of labels) {
         const r = el.getBoundingClientRect();
-        const hit = hideAll || shown.some((s) => r.left < s.right && r.right > s.left && r.top < s.bottom && r.bottom > s.top);
+        const hit = shown.some((s) => r.left < s.right && r.right > s.left && r.top < s.bottom && r.bottom > s.top);
         el.style.visibility = hit ? "hidden" : "";
         if (!hit) shown.push(r);
       }
