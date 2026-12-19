@@ -23,9 +23,9 @@ export function GoLive({ pos, onNeedWallet }: { pos: Geo | null; onNeedWallet: (
 
   async function open() {
     if (!w.address) return onNeedWallet();
-    if (!pos) return setErr("We need your live location to place the stream on the map.");
+    if (!pos) return setErr("Location needed");
     const text = desc.trim();
-    if (text.length < 4) return setErr("Describe what you are showing.");
+    if (text.length < 4) return setErr("Add a title");
     const bad = policyViolation(text);
     if (bad) return setErr(bad);
     setBusy(true);
@@ -44,14 +44,24 @@ export function GoLive({ pos, onNeedWallet }: { pos: Geo | null; onNeedWallet: (
   }
 
   return (
-    <div className="rounded-2xl border border-live/40 bg-live/5 p-4">
-      <div className="flex items-center gap-2 font-medium"><Radio className="size-4 text-live" />Go live publicly</div>
-      <p className="mt-1 text-xs text-muted">Many people can watch at once — each one pays you by the second.</p>
-      <input value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={280} placeholder="e.g. Sunset over Erciyes from the square" className="mt-3 h-11 w-full rounded-xl border border-line bg-ink px-3 text-[15px] outline-none placeholder:text-dim focus:border-line-2" />
-      <div className="mt-3 text-xs text-muted">Price per viewer-second (MON)</div>
+    <div className="rounded-2xl border border-live/40 bg-panel-2 p-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 font-semibold"><Radio className="size-4 text-live" />Go live</div>
+        <span className="text-xs text-muted">Earn per second</span>
+      </div>
+      <input
+        value={desc}
+        onChange={(e) => setDesc(e.target.value)}
+        maxLength={280}
+        placeholder="Stream title"
+        className="mt-3 h-11 w-full rounded-xl border border-line-2 bg-ink px-3.5 text-[15px] text-fg outline-none placeholder:text-muted focus:border-mint"
+      />
+      <div className="mt-3 text-xs font-semibold uppercase tracking-wider text-muted">MON / second</div>
       <div className="mt-1.5 flex flex-wrap gap-2">{RATES.map((r) => <Chip key={r} active={rate === r} onClick={() => setRate(r)}>{r}</Chip>)}</div>
       <div className="mt-3"><ErrorNote>{err}</ErrorNote></div>
-      <Button className="mt-3 w-full" loading={busy} onClick={open}>{w.address ? "Start public stream" : "Connect wallet"}</Button>
+      <Button variant="ghost" className="mt-3 w-full border-live/50 bg-live/12 font-semibold text-fg" loading={busy} onClick={open}>
+        <Radio className="size-4 text-live" />{w.address ? "Go Live" : "Connect Wallet"}
+      </Button>
     </div>
   );
 }

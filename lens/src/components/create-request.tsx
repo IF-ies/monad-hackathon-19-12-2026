@@ -15,7 +15,7 @@ import type { LatLng } from "./map-view";
 const DURATIONS = [15, 30, 60, 120];
 const RATES = ["0.0005", "0.001", "0.002", "0.005"];
 const PRICES = ["0.005", "0.01", "0.02", "0.05"];
-const IDEAS = ["How crowded is it right now?", "Show me the snow on the slopes", "Is the shop open? Show the entrance", "What does the beach look like?"];
+const IDEAS = ["How crowded is it?", "Check the weather", "Is it open?", "Show the view"];
 
 export function CreateRequest({ spot, place, onNeedWallet }: { spot: LatLng; place?: string | null; onNeedWallet: () => void }) {
   const w = useWallet();
@@ -34,9 +34,9 @@ export function CreateRequest({ spot, place, onNeedWallet }: { spot: LatLng; pla
   async function submit() {
     if (!w.address) return onNeedWallet();
     setErr(undefined);
-    if (!desc.trim()) return setErr("Describe what you want to see.");
+    if (!desc.trim()) return setErr("Add a description");
     if (violation) return setErr(violation);
-    if (w.balance !== undefined && w.balance < total) return setErr("Not enough test MON in this wallet.");
+    if (w.balance !== undefined && w.balance < total) return setErr("Insufficient MON balance");
     setBusy(true);
     try {
       const sessionKey = kind === "live" ? createSessionKey() : "0x0000000000000000000000000000000000000000";
@@ -56,30 +56,52 @@ export function CreateRequest({ spot, place, onNeedWallet }: { spot: LatLng; pla
   }
 
   return (
-    <div className="space-y-5 px-5 pb-2 pt-3">
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-mint/10"><MapPin className="size-4 text-mint" /></div>
+    <div className="space-y-4 px-5 pb-3 pt-3">
+      <div className="flex items-center gap-3">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-mint/30 bg-mint/12"><MapPin className="size-4 text-mint" /></div>
         <div className="min-w-0">
-          <div className="truncate font-medium">{place || "Selected location"}</div>
+          <div className="truncate font-semibold">{place || "Pinned spot"}</div>
           <div className="font-mono text-xs text-muted">{spot.lat.toFixed(5)}, {spot.lng.toFixed(5)}</div>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-panel-2 p-1">
+      <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-line bg-panel-2 p-1">
         {(["live", "photo"] as const).map((k) => (
-          <button key={k} onClick={() => setKind(k)} className={`flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-medium transition ${kind === k ? "bg-line-2 text-fg" : "text-muted"}`}>
-            {k === "live" ? <Video className="size-4" /> : <Camera className="size-4" />}
-            {k === "live" ? "Live View" : "Photo Task"}
+          <button
+            key={k}
+            type="button"
+            onClick={() => setKind(k)}
+            className={`flex h-11 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-opacity ${
+              kind === k ? "border border-line-2 bg-panel text-fg" : "text-muted hover:opacity-85"
+            }`}
+          >
+            {k === "live" ? <Video className="size-4 text-mint" /> : <Camera className="size-4 text-mint" />}
+            {k === "live" ? "Live View" : "Photo"}
           </button>
         ))}
       </div>
 
       <div>
-        <label className="text-xs uppercase tracking-wider text-muted">What do you want to see?</label>
-        <textarea value={desc} onChange={(e) => setDesc(e.target.value.slice(0, 280))} rows={2} placeholder="e.g. How crowded is the entrance right now?" className="mt-2 w-full resize-none rounded-xl border border-line bg-panel-2 px-3 py-2.5 text-[15px] outline-none placeholder:text-dim focus:border-mint/60" />
+        <label className="text-xs font-semibold uppercase tracking-wider text-muted">What to show</label>
+        <textarea
+          value={desc}
+          onChange={(e) => setDesc(e.target.value.slice(0, 280))}
+          rows={2}
+          placeholder="Describe the view…"
+          className="mt-1.5 w-full resize-none rounded-xl border border-line-2 bg-panel-2 px-3.5 py-2.5 text-[15px] text-fg outline-none placeholder:text-muted focus:border-mint"
+        />
         {!desc && (
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {IDEAS.map((i) => <button key={i} onClick={() => setDesc(i)} className="rounded-lg border border-line px-2 py-1 text-xs text-muted hover:text-fg">{i}</button>)}
+            {IDEAS.map((i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => setDesc(i)}
+                className="min-h-11 rounded-xl border border-line-2 bg-panel-2 px-3 text-xs font-medium text-muted transition-opacity hover:opacity-90"
+              >
+                {i}
+              </button>
+            ))}
           </div>
         )}
       </div>
@@ -87,37 +109,37 @@ export function CreateRequest({ spot, place, onNeedWallet }: { spot: LatLng; pla
       {kind === "live" ? (
         <>
           <div>
-            <label className="text-xs uppercase tracking-wider text-muted">Max duration</label>
-            <div className="mt-2 flex gap-2">{DURATIONS.map((d) => <Chip key={d} active={duration === d} onClick={() => setDuration(d)}>{d < 60 ? `${d}s` : `${d / 60} min`}</Chip>)}</div>
+            <label className="text-xs font-semibold uppercase tracking-wider text-muted">Max duration</label>
+            <div className="mt-1.5 flex flex-wrap gap-2">{DURATIONS.map((d) => <Chip key={d} active={duration === d} onClick={() => setDuration(d)}>{d < 60 ? `${d}s` : `${d / 60}m`}</Chip>)}</div>
           </div>
           <div>
-            <label className="text-xs uppercase tracking-wider text-muted">Price per second</label>
-            <div className="mt-2 flex flex-wrap gap-2">{RATES.map((r) => <Chip key={r} active={rate === r} onClick={() => setRate(r)}>{r}</Chip>)}</div>
+            <label className="text-xs font-semibold uppercase tracking-wider text-muted">MON / second</label>
+            <div className="mt-1.5 flex flex-wrap gap-2">{RATES.map((r) => <Chip key={r} active={rate === r} onClick={() => setRate(r)}>{r}</Chip>)}</div>
           </div>
         </>
       ) : (
         <div>
-          <label className="text-xs uppercase tracking-wider text-muted">Fixed price</label>
-          <div className="mt-2 flex flex-wrap gap-2">{PRICES.map((p) => <Chip key={p} active={price === p} onClick={() => setPrice(p)}>{p}</Chip>)}</div>
+          <label className="text-xs font-semibold uppercase tracking-wider text-muted">Price (MON)</label>
+          <div className="mt-1.5 flex flex-wrap gap-2">{PRICES.map((p) => <Chip key={p} active={price === p} onClick={() => setPrice(p)}>{p}</Chip>)}</div>
         </div>
       )}
 
-      <div className="rounded-2xl border border-line bg-ink/60 p-4">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted">{kind === "live" ? "Max budget (locked)" : "Price (locked)"}</span>
+      <div className="rounded-2xl border border-line bg-ink/80 p-4">
+        <div className="flex items-center justify-between text-xs font-medium">
+          <span className="text-muted">{kind === "live" ? "Max locked" : "Locked price"}</span>
           <TestnetBadge />
         </div>
         <div className="mt-1 text-3xl font-semibold tabular">{fmtMON(total)} <span className="text-base text-muted">MON</span></div>
-        <div className="mt-2 space-y-1 text-xs text-muted">
-          {kind === "live" && <div className="flex justify-between"><span>{rate} MON × {duration}s</span><span>You only pay for seconds watched</span></div>}
-          <div className="flex justify-between"><span>Provider earns (90%)</span><span className="tabular">{fmtMON(providerShare(total))}</span></div>
-          <div className="flex justify-between"><span>Unused budget</span><span>Refunded automatically</span></div>
+        <div className="mt-2.5 space-y-1 text-xs text-muted">
+          {kind === "live" && <div className="flex justify-between"><span>{rate} × {duration}s</span><span>Pay per second</span></div>}
+          <div className="flex justify-between"><span>Provider (90%)</span><span className="tabular">{fmtMON(providerShare(total))} MON</span></div>
+          <div className="flex justify-between"><span>Unused funds</span><span>Auto-refunded</span></div>
         </div>
       </div>
 
       <ErrorNote>{err || violation}</ErrorNote>
       <Button size="lg" className="w-full" loading={busy} onClick={submit}>
-        {w.address ? (busy ? "Locking funds on Monad…" : "Confirm & Fund Task") : "Connect wallet to continue"}
+        {w.address ? (busy ? "Locking funds…" : "Confirm & Fund") : "Connect Wallet"}
       </Button>
     </div>
   );

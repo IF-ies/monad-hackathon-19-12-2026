@@ -61,23 +61,23 @@ export function PhotoCapture({ task, onDone }: { task: Task; onDone: () => void 
 
   return (
     <div className="mx-auto w-full max-w-md space-y-4 px-5 py-6">
-      <div className="flex items-center justify-between"><span className="text-xs uppercase tracking-wider text-muted">Photo mission</span><TestnetBadge /></div>
-      <div className="text-lg">{task.description}</div>
-      <div className="text-sm text-muted">Reward: <span className="text-mint tabular">{fmtMON(providerShare(task.budget))} MON</span> after approval</div>
+      <div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wider text-muted">Photo mission</span><TestnetBadge /></div>
+      <div className="text-lg font-medium">{task.description}</div>
+      <div className="text-sm text-muted">Earn <span className="font-semibold text-mint tabular">{fmtMON(providerShare(task.budget))} MON</span></div>
       <input ref={input} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
       {preview ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={preview} alt="Your photo" className="w-full rounded-2xl border border-line" />
       ) : (
-        <button onClick={() => input.current?.click()} className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-line-2 bg-panel text-muted hover:text-fg">
-          <Camera className="size-8 text-mint" />Take photo
+        <button onClick={() => input.current?.click()} className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-line-2 bg-panel font-medium text-fg transition-opacity hover:opacity-90">
+          <Camera className="size-8 text-mint" />Take Photo
         </button>
       )}
-      {preview && <Button variant="ghost" className="w-full" onClick={() => input.current?.click()}>Retake</Button>}
-      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a short note (optional)" className="h-11 w-full rounded-xl border border-line bg-panel-2 px-3 outline-none focus:border-mint/60" />
+      {preview && <Button variant="outline" className="w-full" onClick={() => input.current?.click()}>Retake Photo</Button>}
+      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note" className="h-11 w-full rounded-xl border border-line-2 bg-panel-2 px-3.5 text-fg outline-none placeholder:text-muted focus:border-mint" />
       <ErrorNote>{err}</ErrorNote>
-      <Button size="lg" className="w-full" disabled={!blob} loading={busy} onClick={submit}>{busy ? "Submitting on Monad…" : "Submit photo"}</Button>
-      <p className="text-center text-[11px] text-dim">The photo is stored on Monad as proof of delivery.</p>
+      <Button size="lg" className="w-full" disabled={!blob} loading={busy} onClick={submit}>{busy ? "Submitting…" : "Submit Photo"}</Button>
+      <p className="text-center text-xs text-muted">Stored on-chain</p>
     </div>
   );
 }
@@ -102,22 +102,22 @@ export function PhotoReview({ task, canApprove, onDone }: { task: Task; canAppro
 
   return (
     <div className="mx-auto w-full max-w-md space-y-4 px-5 py-6">
-      <div className="flex items-center justify-between"><span className="text-xs uppercase tracking-wider text-muted">Delivered photo</span><TestnetBadge /></div>
-      <div className="text-lg">{task.description}</div>
+      <div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wider text-muted">Photo review</span><TestnetBadge /></div>
+      <div className="text-lg font-medium">{task.description}</div>
       {photo ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={photo.dataUrl} alt="Delivered" className="w-full rounded-2xl border border-line" />
       ) : (
         <div className="flex aspect-[4/3] items-center justify-center rounded-2xl border border-line bg-panel"><Loader2 className="size-6 animate-spin text-mint" /></div>
       )}
-      {photo?.note && <div className="rounded-xl bg-panel-2 p-3 text-sm">{photo.note}</div>}
+      {photo?.note && <div className="rounded-xl border border-line bg-panel-2 p-3 text-sm">{photo.note}</div>}
       <ErrorNote>{err}</ErrorNote>
       {canApprove ? (
         <Button size="lg" className="w-full" loading={busy} onClick={approve}><Check className="size-4" />Approve & Pay {fmtMON(task.budget)} MON</Button>
       ) : canClaim ? (
-        <Button size="lg" className="w-full" loading={busy} onClick={async () => { setBusy(true); try { await w.write("claimPhoto", [task.id]); onDone(); } catch (e) { setErr(errMsg(e)); setBusy(false); } }}>Claim payment</Button>
+        <Button size="lg" className="w-full" loading={busy} onClick={async () => { setBusy(true); try { await w.write("claimPhoto", [task.id]); onDone(); } catch (e) { setErr(errMsg(e)); setBusy(false); } }}>Claim Payment</Button>
       ) : (
-        <div className="flex items-center justify-center gap-2 rounded-xl bg-panel-2 py-3 text-sm text-muted"><Clock className="size-4" />Waiting for the requester to approve</div>
+        <div className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-line bg-panel-2 px-4 py-3 text-sm text-muted"><Clock className="size-4" />Awaiting approval</div>
       )}
     </div>
   );

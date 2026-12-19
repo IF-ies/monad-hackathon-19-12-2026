@@ -38,14 +38,14 @@ export function PaymentSummary({ task, hint }: { task: Task; hint?: Hex | null }
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 pb-[max(24px,env(safe-area-inset-bottom))] pt-[max(32px,env(safe-area-inset-top))]">
-      <motion.div initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", damping: 14 }} className="mx-auto flex size-20 items-center justify-center rounded-full bg-mint/10">
+      <motion.div initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", damping: 14 }} className="mx-auto flex size-20 items-center justify-center rounded-full bg-mint/12">
         <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.15, type: "spring" }} className="flex size-14 items-center justify-center rounded-full bg-mint">
           {completed ? <Check className="size-7 text-ink" strokeWidth={3} /> : <Undo2 className="size-6 text-ink" />}
         </motion.div>
       </motion.div>
       <div className="mt-5 text-center">
-        <div className="text-2xl font-semibold">{completed ? (role === "provider" ? "You got paid" : "Payment completed") : task.status === "Cancelled" ? "Request cancelled" : "Funds recovered"}</div>
-        <div className="mt-1 flex items-center justify-center gap-2 text-sm text-muted">Settled on Monad <TestnetBadge /></div>
+        <div className="text-2xl font-semibold">{completed ? (role === "provider" ? "You got paid" : "Payment complete") : task.status === "Cancelled" ? "Cancelled" : "Refunded"}</div>
+        <div className="mt-1.5 flex items-center justify-center gap-2 text-sm text-muted">Monad <TestnetBadge /></div>
       </div>
 
       {completed && role === "provider" && (
@@ -56,38 +56,38 @@ export function PaymentSummary({ task, hint }: { task: Task; hint?: Hex | null }
       )}
 
       <div className="mt-6 divide-y divide-line rounded-2xl border border-line bg-panel px-4">
-        {task.kind === "live" && completed && <Row label="Session duration" value={`${task.usedSeconds}s of ${task.maxDuration}s`} />}
+        {task.kind === "live" && completed && <Row label="Duration" value={`${task.usedSeconds}s / ${task.maxDuration}s`} />}
         {completed && <Row label="Total paid" value={`${fmtMON(paid)} MON`} strong />}
-        {completed && <Row label="Provider earnings" value={`${fmtMON(task.providerPaid)} MON`} accent />}
-        {completed && <Row label="Platform fee (10%)" value={`${fmtMON(task.feePaid)} MON`} />}
-        <Row label="Refunded to requester" value={`${fmtMON(task.refunded)} MON`} />
-        <Row label="Budget locked" value={`${fmtMON(task.budget)} MON`} />
+        {completed && <Row label="Provider (90%)" value={`${fmtMON(task.providerPaid)} MON`} accent />}
+        {completed && <Row label="Fee (10%)" value={`${fmtMON(task.feePaid)} MON`} />}
+        <Row label="Refunded" value={`${fmtMON(task.refunded)} MON`} />
+        <Row label="Locked" value={`${fmtMON(task.budget)} MON`} />
       </div>
 
       <div className="mt-4 rounded-2xl border border-line bg-panel p-4">
-        <div className="text-xs uppercase tracking-wider text-muted">Settlement transaction</div>
+        <div className="text-xs font-semibold uppercase tracking-wider text-muted">Transaction</div>
         {hash ? (
-          <a href={txUrl(hash)} target="_blank" rel="noreferrer" className="mt-2 flex items-center justify-between gap-2 font-mono text-sm hover:text-mint">
-            {short(hash, 10)} <ArrowUpRight className="size-4" />
+          <a href={txUrl(hash)} target="_blank" rel="noreferrer" className="mt-1 flex min-h-11 items-center justify-between gap-2 font-mono text-sm text-fg transition-opacity hover:opacity-85">
+            {short(hash, 10)} <ArrowUpRight className="size-4 text-mint" />
           </a>
         ) : (
-          <div className="mt-2 text-sm text-muted">Looking up on Monad…</div>
+          <div className="mt-2 text-sm text-muted">Confirming…</div>
         )}
         {fundHash && (
-          <a href={txUrl(fundHash)} target="_blank" rel="noreferrer" className="mt-2 flex items-center justify-between text-xs text-muted hover:text-fg">
-            Escrow funding tx {short(fundHash, 6)} <ArrowUpRight className="size-3.5" />
+          <a href={txUrl(fundHash)} target="_blank" rel="noreferrer" className="flex min-h-11 items-center justify-between text-xs text-muted transition-opacity hover:opacity-85">
+            Funding tx {short(fundHash, 6)} <ArrowUpRight className="size-3.5" />
           </a>
         )}
       </div>
 
-      <div className="mt-auto space-y-2 pt-6">
+      <div className="mt-auto space-y-2.5 pt-6">
         {completed && <ShareButtons task={task} role={role} />}
         {hash && (
-          <a href={txUrl(hash)} target="_blank" rel="noreferrer">
-            <Button size="lg" className="w-full">View on Monad Explorer <ArrowUpRight className="size-4" /></Button>
+          <a href={txUrl(hash)} target="_blank" rel="noreferrer" className="block">
+            <Button variant="outline" size="lg" className="w-full">Monad Explorer <ArrowUpRight className="size-4" /></Button>
           </a>
         )}
-        <Link href="/app"><Button variant="ghost" size="lg" className="mt-2 w-full">Back to map</Button></Link>
+        <Link href="/app" className="block"><Button size="lg" className="w-full">Back to Map</Button></Link>
       </div>
     </div>
   );
