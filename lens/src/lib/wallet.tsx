@@ -1,9 +1,9 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { createWalletClient, custom, numberToHex, type Address, type Hex, type WalletClient } from "viem";
+import { createWalletClient, custom, encodeFunctionData, numberToHex, type Address, type Hex, type WalletClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { lensEscrowAbi } from "./abi";
-import { ESCROW_ADDRESS, monadTestnet, publicClient, rpcTransport } from "./chain";
+import { ESCROW_ADDRESS, monadTestnet, publicClient } from "./chain";
 
 type Mode = "injected" | "lens";
 type Eip1193 = { request: (a: { method: string; params?: unknown[] }) => Promise<unknown>; on?: (e: string, f: (...a: unknown[]) => void) => void };
@@ -125,48 +125,54 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem("lens.mode");
   }, []);
 
-  const client = useCallback(async (): Promise<WalletClient> => {
-    if (mode === "lens") {
-      const pk = localStorage.getItem("lens.burner") as Hex;
-      return createWalletClient({ account: privateKeyToAccount(pk), chain: monadTestnet, transport: rpcTransport() });
-    }
-    const p = eth();
-    if (!p || !address) throw new Error("Wallet not connected");
-    await ensureMonad(p);
-    return createWalletClient({ account: address, chain: monadTestnet, transport: custom(p) });
-  }, [mode, address]);
+  /**
+   * Sends a tx and waits for it. LENS Wallet signs locally with nonce/gas/fees fetched through standard
+   * RPC calls, so it never depends on eth_fillTransaction (unsupported or rate-limited on public Monad RPCs).
+   */
+  const send = useCallback(
+    async (tx: { to: Address; data: Hex; value?: bigint }) => {
+      let hash: Hex;
+      if (mode === "lens") {
+        const account = privateKeyToAccount(localStorage.getItem("lens.burner") as Hex);
+        const [nonce, gas, fees] = await Promise.all([
+          publicClient.getTransactionCount({ address: account.address, blockTag: "pending" }),
+          publicClient.estimateGas({ account: account.address, to: tx.to, data: tx.data, value: tx.value }),
+          publicClient.estimateFeesPerGas(),
+        ]);
+        const signed = await account.signTransaction({
+          chainId: monadTestnet.id,
+          type: "eip1559",
+          to: tx.to,
+          data: tx.data,
+          value: tx.value ?? 0n,
+          nonce,
+          gas: (gas * 12n) / 10n, // Monad bills the gas limit, so keep the buffer small
+          maxFeePerGas: fees.maxFeePerGas,
+          maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+        });
+        hash = await publicClient.sendRawTransaction({ serializedTransaction: signed });
+      } else {
+        const p = eth();
+        if (!p || !address) throw new Error("Wallet not connected");
+        await ensureMonad(p);
+        const c: WalletClient = createWalletClient({ account: address, chain: monadTestnet, transport: custom(p) });
+        hash = await c.sendTransaction({ ...tx, chain: monadTestnet, account: address });
+      }
+      const rc = await publicClient.waitForTransactionReceipt({ hash });
+      if (rc.status !== "success") throw new Error("Transaction reverted");
+      refreshBalance();
+      return hash;
+    },
+    [mode, address, refreshBalance]
+  );
 
   const write = useCallback(
-    async (functionName: string, args: readonly unknown[], value?: bigint) => {
-      const c = await client();
-      const hash = await c.writeContract({
-        address: ESCROW_ADDRESS,
-        abi: lensEscrowAbi,
-        functionName: functionName as never,
-        args: args as never,
-        value,
-        chain: monadTestnet,
-        account: c.account!,
-      } as never);
-      const rc = await publicClient.waitForTransactionReceipt({ hash });
-      if (rc.status !== "success") throw new Error("Transaction reverted");
-      refreshBalance();
-      return hash;
-    },
-    [client, refreshBalance]
+    (functionName: string, args: readonly unknown[], value?: bigint) =>
+      send({ to: ESCROW_ADDRESS, data: encodeFunctionData({ abi: lensEscrowAbi, functionName: functionName as never, args: args as never }), value }),
+    [send]
   );
 
-  const sendRaw = useCallback(
-    async (tx: { to: Address; data: Hex; value: bigint }) => {
-      const c = await client();
-      const hash = await c.sendTransaction({ ...tx, chain: monadTestnet, account: c.account! });
-      const rc = await publicClient.waitForTransactionReceipt({ hash });
-      if (rc.status !== "success") throw new Error("Transaction reverted");
-      refreshBalance();
-      return hash;
-    },
-    [client, refreshBalance]
-  );
+  const sendRaw = useCallback((tx: { to: Address; data: Hex; value: bigint }) => send(tx), [send]);
 
   const value = useMemo(
     () => ({ address, mode, balance, hasInjected, connecting, error, connectInjected, connectLens, disconnect, refreshBalance, write, sendRaw }),
