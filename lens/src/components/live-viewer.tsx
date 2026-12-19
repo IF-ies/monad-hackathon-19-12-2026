@@ -3,22 +3,42 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Hand, Loader2, Minus, Plus, RotateCw, Square, Wifi, WifiOff } from "lucide-react";
 import type { DataConnection, MediaConnection } from "peerjs";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatEther, type Hex } from "viem";
-import { CMD_LABEL, createPeer, providerPeerId, requesterPeerId, type Cmd, type Msg } from "@/lib/rtc";
-import { hasSessionKey, loadReceipt, saveReceipt, signReceipt, signStart } from "@/lib/session-key";
+import { formatEther, isAddress, type Address, type Hex } from "viem";
+import { asMsg, CMD_LABEL, createPeer, providerPeerId, requesterPeerId, type Cmd, type Msg } from "@/lib/rtc";
+import { hasSessionKey, isNonce, loadReceipt, newNonce, providerBindingMessage, providerChallengeMessage, saveReceipt, signedBy, signReceipt, signRequesterChallenge, signStart } from "@/lib/session-key";
 import type { Task } from "@/lib/tasks";
 import { errMsg, useWallet } from "@/lib/wallet";
 import { Button, Counter, ErrorNote, TestnetBadge } from "./ui";
 
 type Conn = "waiting" | "connecting" | "live" | "stalled" | "ended";
 
+/** Frames the requester's browser actually decoded, from WebRTC stats (fallback where requestVideoFrameCallback is missing). */
+async function decodedFrames(call: MediaConnection | null): Promise<number | null> {
+  const pc = call?.peerConnection;
+  if (!pc) return null;
+  try {
+    let n: number | null = null;
+    (await pc.getStats()).forEach((r) => {
+      if (r.type === "inbound-rtp" && r.kind === "video" && typeof r.framesDecoded === "number") n = r.framesDecoded;
+    });
+    return n;
+  } catch {
+    return null;
+  }
+}
+
 /** Requester side: receives video, meters seconds of actually-arriving frames, signs a receipt per second. */
-export function LiveViewer({ task, onSettled }: { task: Task; onSettled: (hash: Hex) => void }) {
+export function LiveViewer({ task, onSettled }: { task: Task; onSettled: (hash?: Hex) => void }) {
   const w = useWallet();
   const videoRef = useRef<HTMLVideoElement>(null);
   const dataRef = useRef<DataConnection | null>(null);
   const callRef = useRef<MediaConnection | null>(null);
-  const lastTime = useRef(0);
+  /** The data connection that completed the handshake (proved to be this task's on-chain provider). */
+  const verifiedRef = useRef<DataConnection | null>(null);
+  const presented = useRef(0); // frames painted on screen (requestVideoFrameCallback)
+  const lastFrames = useRef(-1);
+  const startSent = useRef<DataConnection | null>(null);
+  const ticking = useRef(false);
   const [seconds, setSeconds] = useState(() => loadReceipt(task.id)?.seconds ?? 0);
   const secondsRef = useRef(seconds);
   const endedRef = useRef(false);
@@ -34,13 +54,17 @@ export function LiveViewer({ task, onSettled }: { task: Task; onSettled: (hash: 
     return () => clearTimeout(t);
   }, [sentCmd]);
   const cmdSeq = useRef(0);
-  const sendCmd = (cmd: Cmd) => { send({ type: "cmd", cmd }); setSentCmd({ cmd, at: ++cmdSeq.current }); };
 
   const rate = Number(formatEther(task.ratePerSecond));
   const budget = Number(formatEther(task.budget));
   const spent = seconds * rate;
 
-  const send = (m: Msg) => { if (dataRef.current?.open) dataRef.current.send(m); };
+  // Only the verified provider ever receives anything (receipts above all).
+  const send = useCallback((m: Msg) => {
+    const c = dataRef.current;
+    if (c?.open && verifiedRef.current === c) c.send(m);
+  }, []);
+  const sendCmd = (cmd: Cmd) => { send({ type: "cmd", cmd }); setSentCmd({ cmd, at: ++cmdSeq.current }); };
 
   const settle = useCallback(async () => {
     if (endedRef.current) return;
@@ -49,83 +73,151 @@ export function LiveViewer({ task, onSettled }: { task: Task; onSettled: (hash: 
     setSettling(true);
     setErr(undefined);
     const s = secondsRef.current;
-    send({ type: "end", by: "requester", seconds: s });
     try {
       const sig = s > 0 ? await signReceipt(task.sessionKey, task.id, s) : "0x";
+      // The provider finalizes with this receipt right away; our own call only records a claim
+      // (the contract gives the provider CLAIM_WINDOW to answer so we can't under-report).
+      send({ type: "end", by: "requester", seconds: s, sig });
       const hash = await w.write("settleSession", [task.id, s, sig]);
       localStorage.setItem(`lens.tx.settled.${task.id}`, hash);
       send({ type: "settled", hash });
       callRef.current?.close();
       onSettled(hash);
     } catch (e) {
+      // The provider may have settled first (then our claim reverts): re-read the chain either way.
+      onSettled();
       setErr(errMsg(e));
       endedRef.current = false;
       setSettling(false);
     }
-  }, [task.id, task.sessionKey, w, onSettled]);
+  }, [task.id, task.sessionKey, w, onSettled, send]);
 
-  // Peer setup
+  // Peer setup + mutual authentication (peer ids are guessable, so the id alone proves nothing).
   useEffect(() => {
     if (!keyOk) return;
     let peer: Awaited<ReturnType<typeof createPeer>> | null = null;
     let closed = false;
+    let pendingCall: MediaConnection | null = null;
+    const expected = providerPeerId(task.id);
+
+    const answer = (call: MediaConnection) => {
+      callRef.current?.close();
+      callRef.current = call;
+      setConn("connecting");
+      call.answer();
+      call.on("stream", (stream) => {
+        if (closed || callRef.current !== call) return;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      });
+      call.on("close", () => { if (callRef.current === call) setConn((s) => (s === "ended" ? s : "stalled")); });
+    };
+
     (async () => {
-      peer = await createPeer(requesterPeerId(task.id));
-      if (closed) return peer.destroy();
-      peer.on("connection", (c) => {
-        if (c.peer !== providerPeerId(task.id)) return c.close();
+      const p = await createPeer(requesterPeerId(task.id));
+      peer = p;
+      if (closed) return p.destroy();
+      p.on("connection", (c) => {
+        if (c.peer !== expected) return c.close();
+        if (dataRef.current && dataRef.current !== c) dataRef.current.close();
         dataRef.current = c;
-        c.on("data", (raw) => {
-          const m = raw as Msg;
+        let eph: Address | null = null;
+        let myNonce: string | null = null;
+        c.on("data", async (raw) => {
+          const m = asMsg(raw);
+          if (!m || closed || dataRef.current !== c) return;
+          if (verifiedRef.current !== c) {
+            if (m.type === "hello" && m.role === "provider" && !eph && typeof m.eph === "string" && isAddress(m.eph) && isNonce(m.nonce)) {
+              // The provider's wallet (as recorded on-chain at accept) must have bound this ephemeral key.
+              if (!(await signedBy(providerBindingMessage(task.id, m.eph), m.binding, task.provider))) return c.close();
+              eph = m.eph;
+              myNonce = newNonce();
+              c.send({ type: "auth", sig: await signRequesterChallenge(task.sessionKey, task.id, m.nonce), nonce: myNonce } satisfies Msg);
+            } else if (m.type === "proof" && eph && myNonce) {
+              if (!(await signedBy(providerChallengeMessage(task.id, myNonce), m.sig, eph))) return c.close();
+              verifiedRef.current = c;
+              if (pendingCall) { const pc = pendingCall; pendingCall = null; answer(pc); }
+            }
+            return;
+          }
           if (m.type === "end" && m.by === "provider") setConn("ended");
         });
-        c.on("close", () => setConn((s) => (s === "ended" ? s : "stalled")));
-      });
-      peer.on("call", (call) => {
-        if (call.peer !== providerPeerId(task.id)) return call.close();
-        callRef.current?.close();
-        callRef.current = call;
-        setConn("connecting");
-        call.answer();
-        call.on("stream", (stream) => {
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            videoRef.current.play().catch(() => {});
-          }
+        c.on("close", () => {
+          if (verifiedRef.current === c) verifiedRef.current = null;
+          if (dataRef.current === c) setConn((s) => (s === "ended" ? s : "stalled"));
         });
-        call.on("close", () => setConn((s) => (s === "ended" ? s : "stalled")));
       });
-      peer.on("error", (e) => { if (e.type === "unavailable-id") setErr("This request is already open in another tab."); });
-      peer.on("disconnected", () => { if (!closed) peer?.reconnect(); });
+      p.on("call", (call) => {
+        if (call.peer !== expected) return call.close();
+        // Answer only once the data channel proved this is the on-chain provider.
+        if (verifiedRef.current && verifiedRef.current === dataRef.current) answer(call);
+        else { pendingCall?.close(); pendingCall = call; }
+      });
+      p.on("error", (e) => { if (e.type === "unavailable-id") setErr("This request is already open in another tab (or its channel id is taken)."); });
+      p.on("disconnected", () => { if (!closed && !p.destroyed) p.reconnect(); });
     })();
-    return () => { closed = true; peer?.destroy(); };
-  }, [task.id, keyOk]);
+    return () => {
+      closed = true;
+      pendingCall?.close();
+      callRef.current?.close();
+      dataRef.current?.close();
+      verifiedRef.current = null;
+      peer?.destroy();
+    };
+  }, [task.id, task.provider, task.sessionKey, keyOk]);
 
-  // Metering: one second is billed only if new video frames arrived during it.
+  // Count frames actually painted on screen. Doesn't fire for frozen video, a muted track or a hidden tab.
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!keyOk || !v || !("requestVideoFrameCallback" in v)) return;
+    let h = 0;
+    let alive = true;
+    const cb = () => { presented.current++; if (alive) h = v.requestVideoFrameCallback(cb); };
+    h = v.requestVideoFrameCallback(cb);
+    return () => { alive = false; v.cancelVideoFrameCallback(h); };
+  }, [keyOk]);
+
+  // Metering: one second is billed only if new video frames arrived (and were shown) during it.
   useEffect(() => {
     const t = setInterval(async () => {
-      if (endedRef.current) return;
-      const v = videoRef.current;
-      const advancing = !!v && v.readyState >= 2 && !v.paused && v.currentTime - lastTime.current > 0.4;
-      if (v) lastTime.current = v.currentTime;
-      if (!advancing || !dataRef.current?.open) {
-        setConn((s) => (s === "live" ? "stalled" : s));
-        return;
+      if (endedRef.current || ticking.current) return;
+      ticking.current = true;
+      try {
+        const v = videoRef.current;
+        const c = dataRef.current;
+        const track = v?.srcObject instanceof MediaStream ? v.srcObject.getVideoTracks()[0] : undefined;
+        const frames = v && "requestVideoFrameCallback" in v ? presented.current : await decodedFrames(callRef.current);
+        const advancing =
+          !!v && !!track && track.readyState === "live" && !track.muted && v.readyState >= 2 && !v.paused && v.videoWidth > 0 &&
+          document.visibilityState === "visible" && frames !== null && lastFrames.current >= 0 && frames > lastFrames.current;
+        lastFrames.current = frames ?? -1;
+        if (!advancing || !c?.open || verifiedRef.current !== c) {
+          setConn((s) => (s === "live" ? "stalled" : s));
+          return;
+        }
+        setConn("live");
+        const next = secondsRef.current + 1;
+        if (next > task.maxDuration) return void settle();
+        const sig = await signReceipt(task.sessionKey, task.id, next);
+        if (endedRef.current) return; // settle started while signing: it uses secondsRef, keep them in step
+        secondsRef.current = next;
+        setSeconds(next);
+        saveReceipt(task.id, { seconds: next, sig });
+        if (startSent.current !== c && task.status === "Accepted") {
+          startSent.current = c;
+          send({ type: "start", sig: await signStart(task.sessionKey, task.id) });
+        }
+        send({ type: "receipt", seconds: next, sig });
+        setReceipts((r) => [{ seconds: next, sig }, ...r].slice(0, 5));
+        if (next === task.maxDuration) void settle();
+      } finally {
+        ticking.current = false;
       }
-      setConn("live");
-      const next = secondsRef.current + 1;
-      if (next > task.maxDuration) return settle();
-      secondsRef.current = next;
-      setSeconds(next);
-      const sig = await signReceipt(task.sessionKey, task.id, next);
-      saveReceipt(task.id, { seconds: next, sig });
-      if (next === 1) send({ type: "start", sig: await signStart(task.sessionKey, task.id) });
-      send({ type: "receipt", seconds: next, sig });
-      setReceipts((r) => [{ seconds: next, sig }, ...r].slice(0, 5));
-      if (next === task.maxDuration) settle();
     }, 1000);
     return () => clearInterval(t);
-  }, [task.id, task.sessionKey, task.maxDuration, settle]);
+  }, [task.id, task.sessionKey, task.maxDuration, task.status, settle, send]);
 
   if (!keyOk)
     return <div className="p-6"><ErrorNote>The session key for this request is not in this browser. Open it on the device that created it.</ErrorNote></div>;

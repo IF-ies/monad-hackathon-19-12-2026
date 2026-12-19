@@ -15,6 +15,7 @@ import { fmtMON, short, txUrl } from "@/lib/chain";
 import { useGeolocation, useNow, useTask } from "@/lib/hooks";
 import { distanceKm, fmtDistance, providerShare, type Task } from "@/lib/tasks";
 import { errMsg, useWallet } from "@/lib/wallet";
+import { policyViolation } from "@/lib/policy";
 
 const MapView = dynamic(() => import("@/components/map-view"), { ssr: false, loading: () => <div className="absolute inset-0 bg-ink" /> });
 
@@ -37,6 +38,12 @@ export default function TaskPage() {
   const me = w.address?.toLowerCase();
   const role = me && me === task.requester.toLowerCase() ? "requester" : me && me === task.provider.toLowerCase() ? "provider" : "viewer";
   const done = task.status === "Completed" || task.status === "Cancelled" || task.status === "Expired";
+
+  // Requester ended and recorded a claim: the provider settles with its receipt (instantly, if online);
+  // otherwise anyone can finalize at the claim once the provider's answer window has passed.
+  if (!done && task.kind === "live" && task.endedAt > 0 && (task.status === "Accepted" || task.status === "Live")) {
+    return <Shell><ClaimPending task={task} role={role} onChange={reload} /></Shell>;
+  }
 
   if (done || settledHash) {
     if (!done) return <Settling hash={settledHash!} />;
@@ -158,6 +165,8 @@ function MissionDetail({ task, onChange }: { task: Task; onChange: () => void })
 
   async function accept() {
     if (!w.address) return setConnect(true);
+    const bad = policyViolation(task.description);
+    if (bad) return setErr(bad); // the contract cannot check text: refuse requests that skipped the UI check
     setBusy(true);
     setErr(undefined);
     try { await w.write("acceptTask", [task.id]); onChange(); router.refresh(); } catch (e) { setErr(errMsg(e)); setBusy(false); }
@@ -183,5 +192,47 @@ function MissionDetail({ task, onChange }: { task: Task; onChange: () => void })
       </div>
       <ConnectDialog open={connect} onClose={() => setConnect(false)} />
     </main>
+  );
+}
+
+const CLAIM_WINDOW = 300; // LensEscrow.CLAIM_WINDOW
+
+function ClaimPending({ task, role, onChange }: { task: Task; role: "requester" | "provider" | "viewer"; onChange: () => void }) {
+  const w = useWallet();
+  const now = useNow(1000) / 1000;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const left = Math.max(0, Math.ceil(task.endedAt + CLAIM_WINDOW - now));
+  const spent = task.ratePerSecond * BigInt(task.usedSeconds);
+  const canFinalize = role === "provider" || left === 0;
+
+  async function finalize() {
+    setBusy(true);
+    setErr(undefined);
+    try {
+      // seconds 0 + no signature = settle at the requester's recorded claim (the provider may pass a better receipt).
+      if (role === "provider" || role === "requester") await w.write("settleSession", [task.id, 0, "0x"]);
+      else await w.write("expireTask", [task.id]);
+      onChange();
+    } catch (e) { setErr(errMsg(e)); setBusy(false); }
+  }
+
+  return (
+    <div className="mx-auto max-w-md px-5 py-10 text-center">
+      <Loader2 className="mx-auto size-6 animate-spin text-mint" />
+      <div className="mt-3 font-medium">Session ended — settling on Monad</div>
+      <div className="mt-1 text-sm text-muted">
+        The viewer reported <span className="text-fg tabular">{task.usedSeconds}s</span> ({fmtMON(spent)} MON).
+        {role === "provider"
+          ? " Collect now, or wait — the provider is always paid at least this."
+          : left > 0
+            ? ` Waiting for the provider to confirm; if they don't, it can be finalized in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`
+            : " The provider didn't answer in time — finalize it at the reported seconds."}
+      </div>
+      <div className="mt-4"><ErrorNote>{err}</ErrorNote></div>
+      {canFinalize && (w.address || role !== "viewer") && (
+        <Button size="lg" className="mt-4 w-full" loading={busy} onClick={finalize}>{role === "provider" ? "Collect payment now" : "Finalize settlement"}</Button>
+      )}
+    </div>
   );
 }

@@ -33,8 +33,8 @@ export function usePlaceName(lat: number, lng: number) {
       const cached = localStorage.getItem(key(lat, lng));
       if (cached) { if (alive) setName(cached); return; }
       try {
-        const n: string = (await (await fetch(`/api/place?lat=${lat.toFixed(4)}&lng=${lng.toFixed(4)}`)).json()).name;
-        if (n) { localStorage.setItem(key(lat, lng), n); if (alive) setName(n); }
+        const n: unknown = (await (await fetch(`/api/place?lat=${lat.toFixed(4)}&lng=${lng.toFixed(4)}`)).json())?.name;
+        if (typeof n === "string" && n) { localStorage.setItem(key(lat, lng), n); if (alive) setName(n); }
       } catch {}
     });
     pump();

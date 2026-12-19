@@ -46,3 +46,9 @@ scripts/bytecode.json
 
 .vercel
 .claude/
+
+# foundry broadcast logs / keystores
+broadcast/
+contracts/broadcast/
+*.key
+keystore/

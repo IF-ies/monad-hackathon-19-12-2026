@@ -1,13 +1,17 @@
 "use client";
 import { Check, Link2 } from "lucide-react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { formatEther } from "viem";
 import type { Task } from "@/lib/tasks";
+
+const noop = () => () => {};
 
 /** Share a completed moment: X post with an auto-generated card, or copy the link. */
 export function ShareButtons({ task, role }: { task: Task; role?: "provider" | "requester" | "viewer" }) {
   const [copied, setCopied] = useState(false);
-  const url = typeof window !== "undefined" ? `${window.location.origin}/m/${task.id}` : `/m/${task.id}`;
+  // Origin only exists in the browser; reading it via an external store keeps server and first client render identical (no hydration mismatch).
+  const origin = useSyncExternalStore(noop, () => window.location.origin, () => "");
+  const url = `${origin}/m/${task.id}`;
   const paid = Number(formatEther(task.providerPaid + task.feePaid)).toFixed(4);
   const earned = Number(formatEther(task.providerPaid)).toFixed(4);
   const text =

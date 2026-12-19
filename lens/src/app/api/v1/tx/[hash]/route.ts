@@ -16,7 +16,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ hash: string }
     if (rc.status !== "success") return json({ payment: "failed", tx_hash: hash }, 200);
     const ev = parseEventLogs({ abi: lensEscrowAbi, logs: rc.logs.filter((l) => l.address.toLowerCase() === ESCROW_ADDRESS.toLowerCase()), eventName: "TaskCreated" })[0];
     if (!ev) return err("Transaction did not create a LENS task", 422);
-    return json({ payment: "confirmed", task_id: ev.args.id.toString(), tx_hash: hash, explorer_url: txUrl(hash), block: rc.blockNumber.toString() });
+    // A confirmed receipt never changes, so it can be cached.
+    return json({ payment: "confirmed", task_id: ev.args.id.toString(), tx_hash: hash, explorer_url: txUrl(hash), block: rc.blockNumber.toString() }, 200, "public, max-age=3600");
   } catch {
     return json({ payment: "pending", tx_hash: hash }, 202);
   }

@@ -68,12 +68,18 @@ export async function reverseGeocode(lat: number, lng: number): Promise<string |
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=17`, { headers: { "Accept-Language": "en" } });
     const j = await r.json();
     const a = j.address || {};
-    return [a.road || a.pedestrian || a.amenity || a.building || a.neighbourhood, a.suburb || a.town || a.city || a.county].filter(Boolean).join(", ") || j.display_name || null;
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    const name = [str(a.road || a.pedestrian || a.amenity || a.building || a.neighbourhood), str(a.suburb || a.town || a.city || a.county)].filter(Boolean).join(", ") || str(j.display_name);
+    return name ? name.slice(0, 200) : null;
   } catch { return null; }
 }
 
+// Third-party JSON: keep only well-formed results with real coordinates.
 export async function searchPlaces(q: string): Promise<{ name: string; lat: number; lng: number }[]> {
   const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(q)}`, { headers: { "Accept-Language": "en" } });
-  const j = await r.json();
-  return j.map((x: { display_name: string; lat: string; lon: string }) => ({ name: x.display_name, lat: Number(x.lat), lng: Number(x.lon) }));
+  const j: unknown = await r.json();
+  if (!Array.isArray(j)) return [];
+  return j
+    .map((x: { display_name?: unknown; lat?: unknown; lon?: unknown }) => ({ name: String(x?.display_name ?? "").slice(0, 200), lat: Number(x?.lat), lng: Number(x?.lon) }))
+    .filter((x) => x.name && Number.isFinite(x.lat) && Number.isFinite(x.lng) && Math.abs(x.lat) <= 90 && Math.abs(x.lng) <= 180);
 }

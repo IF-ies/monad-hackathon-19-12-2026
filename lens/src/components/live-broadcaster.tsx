@@ -4,28 +4,36 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Hand, Minus, Plus, RotateCw,
 import type { DataConnection, MediaConnection } from "peerjs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatEther, type Hex } from "viem";
-import { CMD_LABEL, createPeer, providerPeerId, requesterPeerId, type Cmd, type Msg } from "@/lib/rtc";
+import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
+import { asMsg, CMD_LABEL, createPeer, isCmd, providerPeerId, requesterPeerId, type Cmd, type Msg } from "@/lib/rtc";
+import { isNonce, newNonce, providerBindingMessage, providerChallengeMessage, requesterChallengeMessage, signedBy, verifyReceipt, verifyStart } from "@/lib/session-key";
 import type { Task } from "@/lib/tasks";
 import { errMsg, useWallet } from "@/lib/wallet";
 import { Button, Counter, ErrorNote, TestnetBadge } from "./ui";
 
 type State = "idle" | "starting" | "calling" | "live" | "stalled" | "ended";
+type Receipt = { seconds: number; sig: Hex };
 
 /** Provider side: streams the phone camera and collects the requester's signed per-second receipts. */
 export function LiveBroadcaster({ task, onSettled }: { task: Task; onSettled: (hash?: Hex) => void }) {
   const w = useWallet();
+  const wRef = useRef(w);
+  useEffect(() => { wRef.current = w; }, [w]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const peerRef = useRef<Awaited<ReturnType<typeof createPeer>> | null>(null);
   const callRef = useRef<MediaConnection | null>(null);
   const dataRef = useRef<DataConnection | null>(null);
-  const receiptRef = useRef<{ seconds: number; sig: Hex } | null>(null);
+  const receiptRef = useRef<Receipt | null>(null);
+  // Per-session ephemeral key, bound to the provider wallet by one signature; answers the viewer's challenges.
+  const ephRef = useRef<{ account: PrivateKeyAccount; binding: Hex } | null>(null);
   const startedOnChain = useRef(false);
   const stopRef = useRef(false);
+  const goingLive = useRef(false);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [facing, setFacing] = useState<"environment" | "user">("environment");
   const [state, setState] = useState<State>("idle");
-  const [receipt, setReceipt] = useState<{ seconds: number; sig: Hex } | null>(null);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [settling, setSettling] = useState(false);
   const [requesterEnded, setRequesterEnded] = useState(false);
   const [command, setCommand] = useState<{ cmd: Cmd; at: number } | null>(null);
@@ -44,85 +52,136 @@ export function LiveBroadcaster({ task, onSettled }: { task: Task; onSettled: (h
 
   const dial = useCallback(() => {
     const peer = peerRef.current;
-    const stream = streamRef.current;
-    if (!peer || !stream || stopRef.current) return;
+    const eph = ephRef.current;
+    if (!peer || !eph || !streamRef.current || stopRef.current) return;
     if (dataRef.current?.open && callRef.current?.open) return;
     const target = requesterPeerId(task.id);
     setState((s) => (s === "live" ? s : "calling"));
+    dataRef.current?.close();
     const c = peer.connect(target, { reliable: true });
     dataRef.current = c;
+    const myNonce = newNonce();
+    let authed = false; // the peer proved it holds this task's session key
     c.on("open", () => {
-      c.send({ type: "hello", role: "provider" } satisfies Msg);
-      callRef.current?.close();
-      const call = peer.call(target, stream);
-      callRef.current = call;
-      call.on("close", () => { if (!stopRef.current) { setState("stalled"); retry(); } });
+      c.send({ type: "hello", role: "provider", eph: eph.account.address, binding: eph.binding, nonce: myNonce } satisfies Msg);
     });
     c.on("data", async (raw) => {
-      const m = raw as Msg;
+      const m = asMsg(raw);
+      if (!m || dataRef.current !== c || stopRef.current) return;
+      if (!authed) {
+        // Nothing (video included) goes to a peer before it proves it is the requester: peer ids are guessable.
+        if (m.type !== "auth" || !isNonce(m.nonce)) return;
+        if (!(await signedBy(requesterChallengeMessage(task.id, myNonce), m.sig, task.sessionKey))) return c.close();
+        if (authed || dataRef.current !== c || stopRef.current || !streamRef.current) return;
+        authed = true;
+        c.send({ type: "proof", sig: await eph.account.signMessage({ message: providerChallengeMessage(task.id, m.nonce) }) } satisfies Msg);
+        callRef.current?.close();
+        const call = peer.call(target, streamRef.current);
+        callRef.current = call;
+        call.on("close", () => { if (!stopRef.current && callRef.current === call) { setState("stalled"); retry(); } });
+        return;
+      }
       if (m.type === "cmd") {
+        if (!isCmd(m.cmd)) return;
         setCommand({ cmd: m.cmd, at: Date.now() });
         navigator.vibrate?.(120);
-      } else if (m.type === "receipt" && m.seconds > (receiptRef.current?.seconds ?? 0)) {
-        receiptRef.current = { seconds: m.seconds, sig: m.sig };
+      } else if (m.type === "receipt") {
+        const s = m.seconds;
+        if (!Number.isInteger(s) || s <= (receiptRef.current?.seconds ?? 0) || s > task.maxDuration) return;
+        // Only keep receipts the contract will accept, so a bad one can never replace a good one.
+        if (!(await verifyReceipt(task.sessionKey, task.id, s, m.sig))) return;
+        if (s <= (receiptRef.current?.seconds ?? 0)) return; // a newer one landed while verifying
+        receiptRef.current = { seconds: s, sig: m.sig };
         setReceipt(receiptRef.current);
         setState("live");
-      } else if (m.type === "start" && !startedOnChain.current && w.mode === "lens") {
+      } else if (m.type === "start" && !startedOnChain.current && wRef.current.mode === "lens") {
+        if (!(await verifyStart(task.sessionKey, task.id, m.sig)) || startedOnChain.current) return;
         startedOnChain.current = true; // record the start on-chain (no popup with LENS Wallet)
-        w.write("startSession", [task.id, m.sig]).catch(() => {});
-      } else if (m.type === "end") {
+        wRef.current.write("startSession", [task.id, m.sig]).catch(() => { startedOnChain.current = false; });
+      } else if (m.type === "end" && m.by === "requester") {
         stopRef.current = true;
         setRequesterEnded(true);
         setState("ended");
+        const s = m.seconds;
+        if (typeof s === "number" && Number.isInteger(s) && s > (receiptRef.current?.seconds ?? 0) && s <= task.maxDuration && (await verifyReceipt(task.sessionKey, task.id, s, m.sig))) {
+          receiptRef.current = { seconds: s, sig: m.sig! };
+          setReceipt(receiptRef.current);
+        }
+        void claimRef.current?.(); // finalize now with the best receipt we hold
       } else if (m.type === "settled") {
-        localStorage.setItem(`lens.tx.settled.${task.id}`, m.hash);
-        onSettled(m.hash);
+        // Don't trust a peer-supplied tx hash: just re-read the task from the chain.
+        onSettled();
       }
     });
-    c.on("close", () => { if (!stopRef.current) { setState("stalled"); retry(); } });
-  }, [task.id, w, onSettled, retry]);
+    c.on("close", () => { if (!stopRef.current && dataRef.current === c) { setState("stalled"); retry(); } });
+    c.on("error", () => { if (!stopRef.current && dataRef.current === c) retry(); });
+  }, [task.id, task.sessionKey, task.maxDuration, onSettled, retry]);
 
   useEffect(() => { dialRef.current = dial; }, [dial]);
 
+  const stopTracks = () => streamRef.current?.getTracks().forEach((t) => t.stop());
+
   async function goLive() {
+    if (goingLive.current) return;
+    goingLive.current = true;
     setErr(undefined);
     setState("starting");
     try {
+      if (!ephRef.current) {
+        const account = privateKeyToAccount(generatePrivateKey()); // memory only, never stored or sent
+        const binding = await w.signMessage(providerBindingMessage(task.id, account.address));
+        ephRef.current = { account, binding };
+      }
+      if (stopRef.current) return;
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      if (stopRef.current) { stream.getTracks().forEach((t) => t.stop()); return; } // unmounted while the prompt was open
       streamRef.current = stream;
       if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.play().catch(() => {}); }
       const peer = await createPeer(providerPeerId(task.id));
+      if (stopRef.current) { peer.destroy(); stopTracks(); return; }
       peerRef.current = peer;
       peer.on("open", () => dialRef.current());
       peer.on("error", (e) => {
         if (e.type === "peer-unavailable") retry(); // requester not online yet
-        else if (e.type === "unavailable-id") setErr("This mission is already streaming from another tab.");
-        else if (e.type === "network" || e.type === "server-error") setErr("Signaling network issue — retrying…");
+        else if (e.type === "unavailable-id") setErr("This mission is already streaming from another tab (or its channel id is taken).");
+        else if (e.type === "network" || e.type === "server-error") { setErr("Signaling network issue — retrying…"); retry(); }
       });
-      peer.on("disconnected", () => { if (!stopRef.current) peer.reconnect(); });
+      peer.on("disconnected", () => { if (!stopRef.current && !peer.destroyed) peer.reconnect(); });
     } catch (e) {
+      stopTracks();
+      streamRef.current = null;
+      peerRef.current?.destroy();
+      peerRef.current = null;
       setState("idle");
-      setErr((e as Error).name === "NotAllowedError" ? "Camera permission denied." : (e as Error).message);
+      setErr((e as Error).name === "NotAllowedError" ? "Camera permission denied." : errMsg(e));
+    } finally {
+      goingLive.current = false;
     }
   }
 
   async function flip() {
     const next = facing === "environment" ? "user" : "environment";
+    let s: MediaStream | null = null;
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: next } }, audio: false });
+      s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: next } }, audio: false });
+      if (stopRef.current) { s.getTracks().forEach((t) => t.stop()); return; }
       const track = s.getVideoTracks()[0];
       const sender = callRef.current?.peerConnection?.getSenders().find((x) => x.track?.kind === "video");
       await sender?.replaceTrack(track);
-      streamRef.current?.getTracks().forEach((t) => t.stop());
+      stopTracks();
       streamRef.current = s;
       if (videoRef.current) videoRef.current.srcObject = s;
       setFacing(next);
     } catch (e) {
+      s?.getTracks().forEach((t) => t.stop()); // don't leave a second camera open
       setErr((e as Error).message);
     }
   }
 
+  const claimRef = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => { claimRef.current = endAndClaim; });
   async function endAndClaim() {
+    if (settling) return;
     stopRef.current = true;
     setSettling(true);
     setErr(undefined);
@@ -144,14 +203,21 @@ export function LiveBroadcaster({ task, onSettled }: { task: Task; onSettled: (h
   useEffect(() => {
     stopRef.current = false;
     return () => {
-    stopRef.current = true;
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    peerRef.current?.destroy();
+      stopRef.current = true;
+      if (retryRef.current) clearTimeout(retryRef.current);
+      retryRef.current = null;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      callRef.current?.close();
+      dataRef.current?.close();
+      peerRef.current?.destroy();
+      peerRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    if (state === "ended") streamRef.current?.getTracks().forEach((t) => t.stop());
+    if (state !== "ended") return;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    if (videoRef.current) videoRef.current.srcObject = null;
   }, [state]);
 
   const mm = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;

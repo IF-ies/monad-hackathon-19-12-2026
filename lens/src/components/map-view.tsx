@@ -9,7 +9,7 @@ import type { Task } from "@/lib/tasks";
 export type LatLng = { lat: number; lng: number };
 
 const pin = (cls: string) => L.divIcon({ className: "", html: `<div class="lens-pin ${cls}"><span class="ring"></span><span class="dot"></span></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });
-const chIcon = (n: number) => L.divIcon({ className: "", html: `<div class="lens-pin live"><span class="ring"></span><span class="dot"></span><span class="lens-badge">${n}</span></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });
+const chIcon = (n: number) => L.divIcon({ className: "", html: `<div class="lens-pin live"><span class="ring"></span><span class="dot"></span><span class="lens-badge">${Math.max(0, Math.floor(Number(n)) || 0)}</span></div>`, iconSize: [18, 18], iconAnchor: [9, 9] });
 const pinClass = (t: Task) => (t.status === "Completed" ? "done" : t.status === "Live" ? "live" : t.kind === "photo" ? "photo" : "");
 const clip = (s: string, n = 28) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const fmtDur = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);

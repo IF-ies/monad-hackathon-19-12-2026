@@ -14,6 +14,7 @@ import { ConnectDialog, WalletButton } from "@/components/wallet-button";
 import { escrowConfigured, fmtMON, short } from "@/lib/chain";
 import { channelsConfigured, useStreams, type Stream } from "@/lib/channels";
 import { useBroadcasterPresence, type Presence } from "@/lib/presence";
+import { policyViolation } from "@/lib/policy";
 import { reverseGeocode, searchPlaces, useGeolocation, useNow, useTasks } from "@/lib/hooks";
 import { distanceKm, fmtDistance, isActive, providerShare, type Task } from "@/lib/tasks";
 import { errMsg, useWallet } from "@/lib/wallet";
@@ -55,11 +56,15 @@ export default function MainMap() {
   useEffect(() => {
     if (!picked) return;
     setPlace(null);
-    reverseGeocode(picked.lat, picked.lng).then(setPlace);
+    let live = true; // a slow answer for an older pick must not label the new one
+    reverseGeocode(picked.lat, picked.lng).then((p) => { if (live) setPlace(p); });
+    return () => { live = false; };
   }, [picked]);
 
-  const open = useMemo(() => tasks.filter((t) => t.status === "Open" && t.acceptDeadline > now), [tasks, now]);
-  const done = useMemo(() => tasks.filter((t) => t.status === "Completed"), [tasks]);
+  // The contract cannot read text, so a request that skipped the UI policy check is hidden from everyone else here.
+  const allowed = useMemo(() => tasks.filter((t) => !policyViolation(t.description)), [tasks]);
+  const open = useMemo(() => allowed.filter((t) => t.status === "Open" && t.acceptDeadline > now), [allowed, now]);
+  const done = useMemo(() => allowed.filter((t) => t.status === "Completed"), [allowed]);
   const mine = useMemo(
     () => (w.address ? tasks.filter((t) => isActive(t) && [t.requester, t.provider].some((a) => a.toLowerCase() === w.address!.toLowerCase())) : []),
     [tasks, w.address]

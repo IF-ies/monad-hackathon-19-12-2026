@@ -44,7 +44,7 @@ export function PhotoCapture({ task, onDone }: { task: Task; onDone: () => void 
     try {
       const b = await compress(f);
       setBlob(b);
-      setPreview(URL.createObjectURL(b));
+      setPreview((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(b); });
     } catch (e) { setErr((e as Error).message); }
   }
 

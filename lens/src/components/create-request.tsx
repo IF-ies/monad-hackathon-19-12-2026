@@ -45,8 +45,10 @@ export function CreateRequest({ spot, place, onNeedWallet }: { spot: LatLng; pla
         [kind === "live" ? 0 : 1, Math.round(spot.lat * 1e6), Math.round(spot.lng * 1e6), kind === "live" ? parseEther(rate) : 0n, kind === "live" ? duration : 0, 900, sessionKey, desc.trim()],
         total
       );
-      const rc = await publicClient.getTransactionReceipt({ hash });
+      // write() already saw status === success; the fallback transport may hit a lagging RPC, so wait rather than get.
+      const rc = await publicClient.waitForTransactionReceipt({ hash });
       const ev = parseEventLogs({ abi: lensEscrowAbi, logs: rc.logs, eventName: "TaskCreated" })[0];
+      if (!ev) throw new Error("Funded, but the task id could not be read. Find it in History.");
       localStorage.setItem(`lens.tx.created.${ev.args.id}`, hash);
       router.push(`/task/${ev.args.id}`);
     } catch (e) {

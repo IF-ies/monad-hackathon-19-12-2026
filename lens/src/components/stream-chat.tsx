@@ -56,7 +56,7 @@ export function ChatList({ lines, me, className = "" }: { lines: ChatLine[]; me?
             <div key={l.id} className={`break-words ${l.tip ? "-mx-1.5 rounded-lg border border-mint/40 bg-mint/10 px-1.5 py-1" : ""}`}>
               {l.tip && (
                 <a href={txUrl(l.tip.hash)} target="_blank" rel="noreferrer" className="mb-0.5 flex items-center gap-1 font-mono text-[11px] font-semibold text-mint hover:underline">
-                  <Coins className="size-3" />{tipLabel(l.tip)} MON · on-chain in {(l.tip.ms / 1000).toFixed(2)}s
+                  <Coins className="size-3" />{tipLabel(l.tip)} MON · on-chain{l.tip.ms > 0 ? ` in ${(l.tip.ms / 1000).toFixed(2)}s` : ""}
                 </a>
               )}
               <span className={`mr-1.5 font-mono text-[11px] ${l.host ? "text-live" : l.from.toLowerCase() === me?.toLowerCase() ? "text-mint" : "text-muted"}`}>
@@ -84,7 +84,7 @@ export function TipAlert({ line, me }: { line: ChatLine | null; me?: string | nu
           className="pointer-events-none absolute left-1/2 top-16 z-20 w-[min(88%,420px)] -translate-x-1/2 rounded-2xl border border-mint/60 bg-black/75 p-4 text-center text-white shadow-[0_0_40px_rgba(92,255,177,.25)] backdrop-blur-md">
           <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-wider text-mint"><Coins className="size-4" />Super Chat</div>
           <div className="mt-1 text-2xl font-semibold text-mint">{tipLabel(line.tip)} MON</div>
-          <div className="mt-0.5 font-mono text-xs text-white/60">from {line.from.toLowerCase() === me?.toLowerCase() ? "you" : short(line.from)} · confirmed on Monad in {(line.tip.ms / 1000).toFixed(2)}s</div>
+          <div className="mt-0.5 font-mono text-xs text-white/60">from {line.from.toLowerCase() === me?.toLowerCase() ? "you" : short(line.from)} · confirmed on Monad{line.tip.ms > 0 ? ` in ${(line.tip.ms / 1000).toFixed(2)}s` : ""}</div>
           {line.text && <div className="mt-2 break-words text-[15px]">{line.text}</div>}
         </motion.div>
       )}

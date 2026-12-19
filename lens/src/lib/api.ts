@@ -5,11 +5,38 @@ import { ESCROW_ADDRESS, escrowConfigured, monadTestnet, txUrl } from "./chain";
 import { policyViolation } from "./policy";
 import { fetchPhoto, findTxHash, type Task } from "./tasks";
 
-const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "content-type" };
-export const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2), { status, headers: { "content-type": "application/json", ...CORS } });
+// Public, credential-less API: wildcard CORS is intended (no cookies or auth are ever read).
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS", "Access-Control-Allow-Headers": "content-type", "Access-Control-Max-Age": "86400" };
+export const json = (data: unknown, status = 200, cache = "no-store") =>
+  new Response(JSON.stringify(data, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "Cache-Control": cache, ...CORS },
+  });
 export const err = (message: string, status = 400) => json({ error: message }, status);
 export const options = () => new Response(null, { status: 204, headers: CORS });
+
+/** Thrown for caller mistakes; its message is safe to return. Anything else is reported generically. */
+export class ApiError extends Error {}
+const bad = (m: string) => new ApiError(m);
+const MAX_BUDGET = (1n << 128n) - 1n; // contract: msg.value <= type(uint128).max
+const MAX_BODY_BYTES = 8 * 1024;
+
+/** Reads a small JSON object body; returns null if too big or not a JSON object. */
+export async function readJsonBody(req: Request): Promise<Record<string, unknown> | null> {
+  const len = Number(req.headers.get("content-length") || 0);
+  if (len > MAX_BODY_BYTES) return null;
+  try {
+    const text = await req.text();
+    if (text.length > MAX_BODY_BYTES) return null;
+    const v: unknown = JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Strict decimal task id (uint256 on-chain; we cap the length so BigInt parsing stays trivial). */
+export const parseId = (id: string) => (/^\d{1,20}$/.test(id) ? BigInt(id) : null);
 export const notReady = () => (escrowConfigured ? null : err("Escrow contract not configured on this deployment", 503));
 
 const STATUS_MAP: Record<string, string> = { Open: "awaiting_provider", Accepted: "accepted", Live: "live", Submitted: "awaiting_review", Completed: "completed", Cancelled: "cancelled", Expired: "expired" };
@@ -54,40 +81,45 @@ export async function taskResult(t: Task) {
 }
 
 export interface CreateBody {
-  type?: string;
-  latitude?: number;
-  longitude?: number;
-  description?: string;
-  duration?: number;
-  budget?: string;
-  currency?: string;
-  accept_window_s?: number;
+  type?: unknown;
+  latitude?: unknown;
+  longitude?: unknown;
+  description?: unknown;
+  duration?: unknown;
+  budget?: unknown;
+  currency?: unknown;
+  accept_window_s?: unknown;
 }
 
 /** Validates a Human API request and builds the funding transaction. The task only exists once that tx is paid. */
 export function buildCreate(b: CreateBody) {
   const type = b.type === "photo" ? "photo" : b.type === "live" ? "live" : null;
-  if (!type) throw new Error("type must be 'live' or 'photo'");
-  if (typeof b.latitude !== "number" || typeof b.longitude !== "number" || Math.abs(b.latitude) > 90 || Math.abs(b.longitude) > 180) throw new Error("latitude/longitude required");
-  const description = (b.description || "").trim();
-  if (!description || description.length > 280) throw new Error("description required (max 280 chars)");
+  if (!type) throw bad("type must be 'live' or 'photo'");
+  const lat = b.latitude, lng = b.longitude;
+  if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)
+    throw bad("latitude/longitude required");
+  const description = typeof b.description === "string" ? b.description.trim() : "";
+  // The contract limits the description to 280 *bytes* (UTF-8), so check bytes, not characters.
+  if (!description || new TextEncoder().encode(description).length > 280) throw bad("description required (max 280 bytes UTF-8)");
   const v = policyViolation(description);
-  if (v) throw new Error(v);
-  if (b.currency && b.currency !== "TEST_MON" && b.currency !== "MON") throw new Error("currency must be TEST_MON");
-  let budget: bigint;
-  try { budget = parseEther(String(b.budget ?? "")); } catch { throw new Error("budget must be a decimal MON amount, e.g. \"0.03\""); }
-  if (budget <= 0n) throw new Error("budget must be > 0");
-  const acceptWindow = Math.min(Math.max(Number(b.accept_window_s) || 900, 60), 86400);
+  if (v) throw bad(v);
+  if (b.currency !== undefined && b.currency !== "TEST_MON" && b.currency !== "MON") throw bad("currency must be TEST_MON");
+  const budgetStr = typeof b.budget === "string" || typeof b.budget === "number" ? String(b.budget) : "";
+  if (!/^\d{1,30}(\.\d{1,18})?$/.test(budgetStr)) throw bad("budget must be a decimal MON amount, e.g. \"0.03\"");
+  let budget = parseEther(budgetStr);
+  if (budget <= 0n) throw bad("budget must be > 0");
+  if (budget > MAX_BUDGET) throw bad("budget too large");
+  const acceptWindow = Math.min(Math.max(Math.round(Number(b.accept_window_s)) || 900, 60), 86400);
 
   let rate = 0n;
   let duration = 0;
   let session: { address: string; private_key: Hex } | null = null;
   let sessionKey: Hex = "0x0000000000000000000000000000000000000000";
   if (type === "live") {
-    duration = Math.round(Number(b.duration));
-    if (!(duration >= 5 && duration <= 3600)) throw new Error("duration must be 5–3600 seconds");
+    duration = typeof b.duration === "number" || typeof b.duration === "string" ? Math.round(Number(b.duration)) : NaN;
+    if (!(duration >= 5 && duration <= 3600)) throw bad("duration must be 5–3600 seconds");
     rate = budget / BigInt(duration);
-    if (rate === 0n) throw new Error("budget too small for duration");
+    if (rate === 0n) throw bad("budget too small for duration");
     budget = rate * BigInt(duration);
     const pk = generatePrivateKey();
     sessionKey = privateKeyToAccount(pk).address;
@@ -96,14 +128,14 @@ export function buildCreate(b: CreateBody) {
   const data = encodeFunctionData({
     abi: lensEscrowAbi,
     functionName: "createTask",
-    args: [type === "live" ? 0 : 1, Math.round(b.latitude * 1e6), Math.round(b.longitude * 1e6), rate, duration, acceptWindow, sessionKey, description],
+    args: [type === "live" ? 0 : 1, Math.round(lat * 1e6), Math.round(lng * 1e6), rate, duration, acceptWindow, sessionKey, description],
   });
   return {
     status: "awaiting_payment",
     type,
     description,
-    latitude: b.latitude,
-    longitude: b.longitude,
+    latitude: lat,
+    longitude: lng,
     duration_s: type === "live" ? duration : null,
     rate_per_second_wei: rate.toString(),
     budget_wei: budget.toString(),

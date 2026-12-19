@@ -38,16 +38,19 @@ export function LocationGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (open || status !== "checking") return;
     let perm: PermissionStatus | null = null;
+    let cancelled = false; // cleanup can run while the permission query is still pending
     const onChange = () => { if (perm?.state === "granted") request(); else if (perm?.state === "denied") setStatus("denied"); };
     (async () => {
       try {
-        perm = await navigator.permissions?.query({ name: "geolocation" as PermissionName });
+        const p = await navigator.permissions?.query({ name: "geolocation" as PermissionName });
+        if (cancelled) return;
+        perm = p ?? null;
         perm?.addEventListener("change", onChange);
         if (perm?.state === "denied") return setStatus("denied");
       } catch {}
-      request(); // shows the browser's permission prompt on first visit
+      if (!cancelled) request(); // shows the browser's permission prompt on first visit
     })();
-    return () => perm?.removeEventListener("change", onChange);
+    return () => { cancelled = true; perm?.removeEventListener("change", onChange); };
   }, [open, status, request]);
 
   if (open || status === "ok") return <Ctx.Provider value={fix}>{children}</Ctx.Provider>;

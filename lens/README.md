@@ -13,8 +13,8 @@ Pay someone nearby, **by the second**, to show you any place live. Escrow and se
 `LensChannels` lets a broadcaster open a public stream at their GPS position. Each viewer `join`s with their own deposit and session key and signs per-second receipts (`LENS_VIEW`). When a viewer leaves, the broadcaster `settle`s that ticket; `endStream` + `settleMany` closes everyone in one transaction. If the broadcaster never settles, the viewer can `reclaim` the full deposit after the timeout.
 
 ## Contracts (Monad Testnet, chain 10143)
-- LensEscrow: `0x4c090a2623cc551a74dcf4742a62de18142d4ad0`
-- LensChannels: `0x315d7e7bbe0d24b326c65c805391fc917cfa3694`
+- LensEscrow: `0x840617a5aaf79acb6fa779ea857cf63a5fca7980`
+- LensChannels: `0x5c6083af59145088177382b8b322c1ba57537e1f`
 
 The live counters on screen are estimates. The Payment Completed screen shows only values read back from the contract, with the real tx hash.
 
@@ -31,3 +31,8 @@ npm run dev
 
 ## Human API
 `POST /api/v1/tasks` → returns the funding tx · `GET /api/v1/tx/:hash` → task id · `GET /api/v1/tasks/:id` · `GET /api/v1/tasks/:id/result`. Playground at `/developers`.
+
+## Security notes
+- No server-side key signs anything at runtime. `DEPLOYER_PRIVATE_KEY` is read only by the `scripts/*.mjs` deploy/test scripts, never by the Next app; only `NEXT_PUBLIC_*` addresses/RPC URLs reach the browser.
+- The Human API only **builds** unsigned transactions; the caller's wallet pays. Live-task session keys are generated per request and returned once (`Cache-Control: no-store`), never stored server-side.
+- `/api/place` is serialized to ~1 req/s towards Nominatim with a bounded cache; `/api/ice` keeps the Metered API key server-side and returns only TURN credentials.

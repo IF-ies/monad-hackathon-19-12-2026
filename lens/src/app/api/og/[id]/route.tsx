@@ -1,19 +1,22 @@
 import { ImageResponse } from "next/og";
 import { formatEther } from "viem";
+import { parseId } from "@/lib/api";
 import { placeName as place } from "@/lib/place";
 import { fetchPhoto, fetchTask } from "@/lib/tasks";
 
 /** Social card for a moment, built from on-chain data. */
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const { id } = await ctx.params;
-  if (!/^\d+$/.test(id)) return new Response("bad id", { status: 400 });
-  const t = await fetchTask(BigInt(id)).catch(() => null);
+  const id = parseId((await ctx.params).id);
+  if (id === null) return new Response("bad id", { status: 400 });
+  const t = await fetchTask(id).catch(() => null);
   if (!t) return new Response("not found", { status: 404 });
   const [where, photo] = await Promise.all([place(t.lat, t.lng), t.kind === "photo" ? fetchPhoto(t).catch(() => null) : null]);
   const paid = Number(formatEther(t.providerPaid + t.feePaid)).toFixed(4);
   const earned = Number(formatEther(t.providerPaid)).toFixed(4);
   const done = t.status === "Completed";
   const mint = "#5cffb1";
+  // On-chain text is already capped (280 bytes), but keep the layout work bounded regardless.
+  const text = t.description.length > 200 ? `${t.description.slice(0, 199)}…` : t.description;
 
   return new ImageResponse(
     (
@@ -28,7 +31,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
           </div>
           <div style={{ display: "flex", flexDirection: "column" }}>
             <div style={{ fontSize: 26, color: "#8b919a" }}>{where || `${t.lat.toFixed(3)}, ${t.lng.toFixed(3)}`}</div>
-            <div style={{ fontSize: photo ? 50 : 60, fontWeight: 700, lineHeight: 1.1, marginTop: 12, maxWidth: photo ? 620 : 1040 }}>{`“${t.description}”`}</div>
+            <div style={{ fontSize: photo ? 50 : 60, fontWeight: 700, lineHeight: 1.1, marginTop: 12, maxWidth: photo ? 620 : 1040 }}>{`“${text}”`}</div>
           </div>
           <div style={{ display: "flex", gap: 48 }}>
             {t.kind === "live" && (
@@ -54,6 +57,6 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
         )}
       </div>
     ),
-    { width: 1200, height: 630, headers: { "Cache-Control": "public, max-age=300" } }
+    { width: 1200, height: 630, headers: { "Cache-Control": "public, max-age=300, s-maxage=300" } }
   );
 }

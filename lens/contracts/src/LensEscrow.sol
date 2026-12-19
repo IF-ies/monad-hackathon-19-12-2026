@@ -41,6 +41,7 @@ contract LensEscrow {
     uint16 public constant FEE_BPS = 1000; // 10%
     uint32 public constant SETTLE_WINDOW = 30 minutes; // after max duration, provider must settle
     uint32 public constant PHOTO_WINDOW = 1 hours; // provider must submit / requester must review
+    uint32 public constant CLAIM_WINDOW = 5 minutes; // provider may answer a requester-initiated settle
     uint256 public constant MAX_PHOTO_BYTES = 96_000;
 
     address public owner;
@@ -54,6 +55,9 @@ contract LensEscrow {
     event TaskCreated(uint256 indexed id, address indexed requester, Kind kind, uint256 budget, int32 lat, int32 lng);
     event TaskAccepted(uint256 indexed id, address indexed provider);
     event SessionStarted(uint256 indexed id, uint64 startedAt);
+    /// @notice Requester asked to end a live task. The provider can settle with a higher receipt
+    /// until `at + CLAIM_WINDOW`; afterwards the requester (or anyone via expireTask) finalizes.
+    event SettleRequested(uint256 indexed id, uint32 seconds_, uint64 at);
     event TaskSettled(uint256 indexed id, uint32 seconds_, uint256 providerAmount, uint256 fee, uint256 refund);
     event PhotoSubmitted(uint256 indexed id, address indexed provider, bytes photo, string note);
     event TaskCancelled(uint256 indexed id, uint256 refund);
@@ -144,7 +148,7 @@ contract LensEscrow {
     /// signature, so a provider cannot claim a start the viewer never saw.
     function startSession(uint256 id, bytes calldata sig) external {
         Task storage t = _task(id);
-        if (t.kind != Kind.Live || t.status != Status.Accepted) revert BadStatus();
+        if (t.kind != Kind.Live || t.status != Status.Accepted || t.endedAt != 0) revert BadStatus();
         if (_recover(startDigest(id), sig) != t.sessionKey) revert BadSignature();
         t.status = Status.Live;
         t.startedAt = uint64(block.timestamp);
@@ -152,7 +156,12 @@ contract LensEscrow {
     }
 
     /// @notice Settles a live task with a receipt signed by the requester's session key.
-    /// Callable by the provider or the requester. Pays provider 90%, platform 10%, refunds the rest.
+    /// Provider: settles immediately, paid for max(receipt, any pending requester claim).
+    /// Requester: the first call only records a claim. The requester holds the session key, so a
+    /// requester-supplied receipt proves nothing and could undercut receipts already handed to the
+    /// provider (e.g. settle at 0 after a full stream). The provider can answer with a higher
+    /// receipt within CLAIM_WINDOW; afterwards the requester (or anyone via expireTask) finalizes
+    /// at the claimed seconds. Pays provider 90%, platform 10%, refunds the rest.
     function settleSession(uint256 id, uint32 seconds_, bytes calldata sig) external nonReentrant {
         Task storage t = _task(id);
         if (t.kind != Kind.Live) revert BadStatus();
@@ -161,6 +170,20 @@ contract LensEscrow {
         if (seconds_ > t.maxDuration) revert BadInput();
         if (seconds_ > 0 && _recover(receiptDigest(id, seconds_), sig) != t.sessionKey) revert BadSignature();
 
+        bool claimed = t.endedAt != 0;
+        if (msg.sender == t.requester) {
+            if (!claimed) {
+                t.usedSeconds = seconds_;
+                t.endedAt = uint64(block.timestamp);
+                emit SettleRequested(id, seconds_, t.endedAt);
+                return;
+            }
+            if (block.timestamp <= uint256(t.endedAt) + CLAIM_WINDOW) revert TooEarly();
+        }
+        _finalizeLive(id, t, claimed && t.usedSeconds > seconds_ ? t.usedSeconds : seconds_);
+    }
+
+    function _finalizeLive(uint256 id, Task storage t, uint32 seconds_) private {
         uint256 spent = uint256(t.ratePerSecond) * seconds_;
         uint256 fee = (spent * FEE_BPS) / 10_000;
         uint256 providerAmount = spent - fee;
@@ -241,11 +264,18 @@ contract LensEscrow {
         Task storage t = _task(id);
         if (t.status == Status.Open) {
             if (block.timestamp <= t.acceptDeadline) revert TooEarly();
-        } else if (t.status == Status.Accepted || t.status == Status.Live) {
-            uint256 limit = t.kind == Kind.Live
-                ? uint256(t.acceptedAt) + t.maxDuration + SETTLE_WINDOW
-                : uint256(t.acceptedAt) + PHOTO_WINDOW;
-            if (block.timestamp <= limit) revert TooEarly();
+        } else if (t.kind == Kind.Live && (t.status == Status.Accepted || t.status == Status.Live)) {
+            if (t.endedAt != 0) {
+                // requester claim pending: once the provider's answer window passed, finalize at the claim
+                if (block.timestamp <= uint256(t.endedAt) + CLAIM_WINDOW) revert TooEarly();
+                _finalizeLive(id, t, t.usedSeconds);
+                return;
+            }
+            // the settle window runs from when video actually started (if it did)
+            uint256 base = t.startedAt > t.acceptedAt ? t.startedAt : t.acceptedAt;
+            if (block.timestamp <= base + t.maxDuration + SETTLE_WINDOW) revert TooEarly();
+        } else if (t.status == Status.Accepted) {
+            if (block.timestamp <= uint256(t.acceptedAt) + PHOTO_WINDOW) revert TooEarly();
         } else {
             revert BadStatus();
         }

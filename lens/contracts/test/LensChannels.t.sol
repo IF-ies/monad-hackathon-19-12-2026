@@ -129,4 +129,88 @@ contract LensChannelsTest {
         vm.expectRevert(LensChannels.BadInput.selector);
         ch.join{value: RATE * 2}(1, vm.addr(aPk));
     }
+
+    /// Before the fix a single already-reclaimed ticket reverted the whole batch.
+    function testSettleManySkipsReclaimedTicket() public {
+        uint256 a = _join(alice, aPk, 5);
+        vm.warp(block.timestamp + 10 minutes);
+        uint256 b = _join(bob, bPk, 60);
+        vm.warp(block.timestamp + 21 minutes); // alice timed out, bob not
+        vm.prank(alice);
+        ch.reclaim(a);
+        uint256[] memory ids = new uint256[](3);
+        uint32[] memory secs = new uint32[](3);
+        bytes[] memory sigs = new bytes[](3);
+        ids[0] = a; secs[0] = 5; sigs[0] = _sig(aPk, a, 5);
+        ids[1] = b; secs[1] = 50; sigs[1] = _sig(bPk, b, 50);
+        ids[2] = b; secs[2] = 50; sigs[2] = sigs[1]; // duplicate is skipped, not double-paid
+        vm.prank(caster);
+        ch.settleMany(ids, secs, sigs);
+        assertEq(caster.balance, 0.045 ether);
+        assertEq(ch.getTicket(a).paid, 0);
+        assertEq(ch.getStream(1).activeViewers, 0);
+        assertEq(address(ch).balance, 0.005 ether); // only the fee is left
+    }
+
+    function testRevertingReceiverDoesNotBlockSettle() public {
+        Rejecter r = new Rejecter();
+        vm.deal(address(r), 1 ether);
+        vm.prank(address(r));
+        uint256 t = ch.join{value: RATE * 20}(1, vm.addr(aPk));
+        bytes memory sg = _sig(aPk, t, 10);
+        vm.prank(caster);
+        ch.settle(t, 10, sg);
+        assertEq(caster.balance, 0.009 ether);
+        assertEq(ch.pending(address(r)), 0.01 ether);
+    }
+
+    function testSplitAlwaysSumsToDeposit() public {
+        vm.prank(caster);
+        ch.openStream(0, 0, 7, "odd rate");
+        vm.prank(alice);
+        uint256 t = ch.join{value: 7 * 13}(2, vm.addr(aPk));
+        bytes memory sg = _sig(aPk, t, 11);
+        vm.prank(caster);
+        ch.settle(t, 11, sg);
+        LensChannels.Ticket memory k = ch.getTicket(t);
+        assertEq(uint256(k.paid) + k.fee + k.refunded, k.deposit);
+        assertEq(address(ch).balance, k.fee);
+    }
+
+    function testSettleBlocksReclaim() public {
+        uint256 a = _join(alice, aPk, 20);
+        vm.prank(caster);
+        ch.settle(a, 0, "");
+        vm.warp(block.timestamp + 1 days);
+        vm.prank(alice);
+        vm.expectRevert(LensChannels.BadStatus.selector);
+        ch.reclaim(a);
+    }
+
+    function testReceiptNotReplayableAcrossTickets() public {
+        uint256 a = _join(alice, aPk, 20);
+        uint256 a2 = _join(alice, aPk, 20); // same session key reused
+        bytes memory sgA = _sig(aPk, a, 10);
+        vm.prank(caster);
+        vm.expectRevert(LensChannels.BadSignature.selector);
+        ch.settle(a2, 10, sgA);
+    }
+
+    function testStreamTicketsPage() public {
+        _join(alice, aPk, 5);
+        uint256 b = _join(bob, bPk, 5);
+        _join(alice, aPk, 5);
+        assertEq(ch.streamTicketCount(1), 3);
+        (uint256[] memory ids,) = ch.getStreamTicketsPage(1, 1, 1);
+        assertEq(ids.length, 1);
+        assertEq(ids[0], b);
+        (ids,) = ch.getStreamTicketsPage(1, 5, 10);
+        assertEq(ids.length, 0);
+    }
+}
+
+contract Rejecter {
+    receive() external payable {
+        revert();
+    }
 }

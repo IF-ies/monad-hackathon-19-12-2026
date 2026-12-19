@@ -115,7 +115,12 @@ contract LensChannels {
 
     function settleMany(uint256[] calldata ids, uint32[] calldata secs, bytes[] calldata sigs) external nonReentrant {
         if (ids.length != secs.length || ids.length != sigs.length) revert BadInput();
-        for (uint256 i = 0; i < ids.length; i++) _settle(ids[i], secs[i], sigs[i]);
+        for (uint256 i = 0; i < ids.length; i++) {
+            // A ticket the viewer already reclaimed (or a duplicate id) is skipped instead of
+            // reverting the whole batch, so one closed ticket cannot block payment for the others.
+            if (_ticket(ids[i]).closed) continue;
+            _settle(ids[i], secs[i], sigs[i]);
+        }
     }
 
     // ------------------------------------------------------------------ viewer
@@ -124,6 +129,7 @@ contract LensChannels {
         Stream storage s = _stream(streamId);
         if (s.status != StreamStatus.Live) revert BadStatus();
         if (sessionKey == address(0) || msg.sender == s.broadcaster) revert BadInput();
+        if (msg.value > type(uint128).max) revert BadInput();
         uint256 maxSec = msg.value / s.ratePerSecond;
         if (maxSec < MIN_SECONDS || maxSec > MAX_SECONDS || msg.value % s.ratePerSecond != 0) revert BadInput();
         ticketId = ++ticketCount;
@@ -206,6 +212,29 @@ contract LensChannels {
         ids = streamTickets[streamId];
         list = new Ticket[](ids.length);
         for (uint256 i = 0; i < ids.length; i++) list[i] = tickets[ids[i]];
+    }
+
+    function streamTicketCount(uint256 streamId) external view returns (uint256) {
+        return streamTickets[streamId].length;
+    }
+
+    /// @notice Paged variant of getStreamTickets (oldest first). Anyone can open tickets on any
+    /// stream, so the unpaged view can grow past RPC gas limits; prefer this one.
+    function getStreamTicketsPage(uint256 streamId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory ids, Ticket[] memory list)
+    {
+        uint256[] storage all = streamTickets[streamId];
+        uint256 n = all.length;
+        if (offset >= n) return (new uint256[](0), new Ticket[](0));
+        uint256 count = n - offset < limit ? n - offset : limit;
+        ids = new uint256[](count);
+        list = new Ticket[](count);
+        for (uint256 i = 0; i < count; i++) {
+            ids[i] = all[offset + i];
+            list[i] = tickets[ids[i]];
+        }
     }
 
     function viewDigest(uint256 ticketId, uint32 seconds_) public view returns (bytes32) {
