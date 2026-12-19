@@ -7,15 +7,17 @@ import { encodeFunctionData, formatEther, type Hex } from "viem";
 import { lensChannelsAbi } from "@/lib/channels-abi";
 import { fmtMON, short, txUrl } from "@/lib/chain";
 import {
-  CHANNELS_ADDRESS, channelPeerId, cleanChat, type ChatLine, fetchStreamTickets, fetchTicket, loadViewReceipt, saveViewReceipt, verifyView, viewerPeerId,
+  CHANNELS_ADDRESS, channelPeerId, cleanChat, verifyTip, type ChatLine, fetchStreamTickets, fetchTicket, loadViewReceipt, saveViewReceipt, verifyView, viewerPeerId,
   type ChMsg, type Stream, type Ticket,
 } from "@/lib/channels";
 import { policyViolation } from "@/lib/policy";
+import { maskProfanity } from "@/lib/profanity";
 import { createPeer, type Cmd } from "@/lib/rtc";
 import { errMsg, useWallet } from "@/lib/wallet";
 import { Avatar } from "./avatar";
 import { CommandOverlay } from "./live-broadcaster";
-import { ChatInput, ChatList, ChatOverlay } from "./stream-chat";
+import { MonadPulse } from "./monad-pulse";
+import { ChatInput, ChatList, ChatOverlay, TipAlert } from "./stream-chat";
 import { Button, Counter, ErrorNote, TestnetBadge } from "./ui";
 
 type VState = "connecting" | "watching" | "settling" | "paid" | "failed";
@@ -39,15 +41,24 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
   const [command, setCommand] = useState<{ cmd: Cmd; at: number } | null>(null);
   const clearCommand = useCallback(() => setCommand(null), []);
   const [err, setErr] = useState<string>();
+  const [tipAlert, setTipAlert] = useState<ChatLine | null>(null);
+  const [tips, setTips] = useState(0n);
+  const seenTips = useRef(new Set<string>());
+  useEffect(() => {
+    if (!tipAlert) return;
+    const t = setTimeout(() => setTipAlert(null), 5000);
+    return () => clearTimeout(t);
+  }, [tipAlert]);
   const [chat, setChat] = useState<ChatLine[]>([]);
   const chatRef = useRef<ChatLine[]>([]);
   const lastChat = useRef(new Map<string, number>());
 
   /** Add a line locally and relay it to every connected viewer. */
   const postChat = useCallback((line: Omit<ChatLine, "id">) => {
-    const full = { ...line, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` };
+    const full = { ...line, text: line.system ? line.text : maskProfanity(line.text), id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` };
     chatRef.current = [...chatRef.current, full].slice(-50);
     setChat(chatRef.current);
+    if (full.tip) { setTipAlert(full); setTips((x) => x + BigInt(full.tip!.wei)); navigator.vibrate?.([80, 60, 160]); }
     conns.current.forEach(({ data }) => { if (data.open) data.send({ type: "chatmsg", line: full } satisfies ChMsg); });
   }, []);
 
@@ -165,6 +176,13 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
             if (!text || policyViolation(text) || now - (lastChat.current.get(id) ?? 0) < 700) return; // moderation + flood guard
             lastChat.current.set(id, now);
             postChat({ from: t.viewer, text });
+          } else if (m.type === "tip") {
+            if (seenTips.current.has(m.hash)) return;
+            seenTips.current.add(m.hash);
+            const value = await verifyTip(t.viewer, stream.broadcaster, m.hash); // only real on-chain transfers to me
+            if (!value) return;
+            const text = cleanChat(m.text);
+            postChat({ from: t.viewer, text: policyViolation(text) ? "" : text, tip: { wei: value.toString(), hash: m.hash, ms: Math.max(0, Math.min(60000, Math.round(Number(m.ms) || 0))) } });
           }
         });
         c.on("close", () => { if (conns.current.get(id)?.data === c) dropViewer(id); });
@@ -235,6 +253,7 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
       <div className="relative min-h-[45dvh] flex-1 bg-black">
         <video ref={videoRef} playsInline muted autoPlay className={`absolute inset-0 h-full w-full object-cover ${facing === "user" ? "-scale-x-100" : ""}`} />
         <CommandOverlay command={command} onDone={clearCommand} />
+        <TipAlert line={tipAlert} />
         {live && <ChatOverlay lines={chat} className="md:hidden" />}
         {!live && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-8 text-center">
@@ -265,6 +284,7 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
             <div className="text-[11px] uppercase tracking-wider text-muted">Earning now</div>
             <div className="mt-1 text-4xl font-semibold text-mint"><Counter value={earned} /></div>
             <div className="text-xs text-dim">MON from {list.length} viewer{list.length === 1 ? "" : "s"} · {(rate).toFixed(5)} / viewer-sec</div>
+            {tips > 0n && <div className="mt-1 font-mono text-xs text-mint">+ {fmtMON(tips)} MON in Super Chat tips</div>}
           </div>
           <div className="text-right">
             <div className="text-[11px] uppercase tracking-wider text-muted">Settled</div>
@@ -295,6 +315,7 @@ export function ChannelBroadcaster({ stream, reload }: { stream: Stream; reload:
           </AnimatePresence>
         </div>
 
+        <MonadPulse receipts={list.reduce((n, v) => n + v.seconds, 0)} className="mt-3" />
         {live && <ChatList lines={chat} me={stream.broadcaster} className="mt-3 hidden min-h-0 flex-1 md:flex" />}
         {live && <div className="mt-3"><ChatInput onSend={(text) => postChat({ from: stream.broadcaster, host: true, text })} /></div>}
         <div className="mt-3"><ErrorNote>{err}</ErrorNote></div>

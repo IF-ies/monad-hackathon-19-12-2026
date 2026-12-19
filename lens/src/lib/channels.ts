@@ -119,7 +119,8 @@ export const saveViewReceipt = (ticketId: bigint, r: { seconds: number; sig: Hex
 export const loadViewReceipt = (ticketId: bigint): { seconds: number; sig: Hex } | null => { const v = localStorage.getItem(rcKey(ticketId)); return v ? JSON.parse(v) : null; };
 
 /** Ephemeral live chat: relayed by the broadcaster over the existing data channels, never stored. */
-export type ChatLine = { id: string; from: string; host?: boolean; system?: boolean; text: string };
+export type Tip = { wei: string; hash: Hex; ms: number };
+export type ChatLine = { id: string; from: string; host?: boolean; system?: boolean; text: string; tip?: Tip };
 export const cleanChat = (t: unknown) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
 
 export type ChMsg =
@@ -130,6 +131,7 @@ export type ChMsg =
   | { type: "settled"; hash: Hex }
   | { type: "audience"; n: number }
   | { type: "chat"; text: string }
+  | { type: "tip"; hash: Hex; text: string; ms: number }
   | { type: "chatmsg"; line: ChatLine }
   | { type: "chathistory"; lines: ChatLine[] };
 
@@ -150,4 +152,18 @@ export function useStream(id: bigint | null, intervalMs = 3000) {
   }, [id]);
   useEffect(() => { alive.current = true; load(); const t = setInterval(load, intervalMs); return () => { alive.current = false; clearInterval(t); }; }, [load, intervalMs]);
   return { stream, error, reload: load };
+}
+
+/** A tip is a plain MON transfer viewer → broadcaster. Returns the value if the tx really is that, else null. */
+export async function verifyTip(from: string, to: string, hash: Hex): Promise<bigint | null> {
+  for (let i = 0; i < 5; i++) {
+    try {
+      const [tx, rc] = await Promise.all([publicClient.getTransaction({ hash }), publicClient.getTransactionReceipt({ hash })]);
+      if (rc.status !== "success" || tx.from.toLowerCase() !== from.toLowerCase() || tx.to?.toLowerCase() !== to.toLowerCase() || tx.value === 0n) return null;
+      return tx.value;
+    } catch {
+      await new Promise((r) => setTimeout(r, 800)); // RPC may lag a block behind the sender's node
+    }
+  }
+  return null;
 }

@@ -22,7 +22,15 @@ interface WalletCtx {
   /** Sends a contract write and waits for the receipt. Returns tx hash. */
   write: (functionName: string, args: readonly unknown[], value?: bigint) => Promise<Hex>;
   sendRaw: (tx: { to: Address; data: Hex; value: bigint }) => Promise<Hex>;
+  /** Last transaction this wallet sent: measured broadcast→receipt time and the fee actually charged. */
+  lastTx: LastTx | null;
 }
+
+let lastConfirm: { hash: Hex; ms: number } | null = null;
+/** Broadcast→receipt time of the most recent tx sent from this page (read right after send resolves). */
+export const confirmMs = (hash: Hex) => (lastConfirm?.hash === hash ? lastConfirm.ms : 0);
+
+export type LastTx = { hash: Hex; ms: number; fee: bigint };
 
 const Ctx = createContext<WalletCtx | null>(null);
 const eth = (): Eip1193 | undefined => (typeof window !== "undefined" ? (window as unknown as { ethereum?: Eip1193 }).ethereum : undefined);
@@ -129,9 +137,11 @@ export function WalletProvider({ children }: { children: ReactNode }) {
    * Sends a tx and waits for it. LENS Wallet signs locally with nonce/gas/fees fetched through standard
    * RPC calls, so it never depends on eth_fillTransaction (unsupported or rate-limited on public Monad RPCs).
    */
+  const [lastTx, setLastTx] = useState<LastTx | null>(null);
   const send = useCallback(
     async (tx: { to: Address; data: Hex; value?: bigint }) => {
       let hash: Hex;
+      let t0 = 0;
       if (mode === "lens") {
         const account = privateKeyToAccount(localStorage.getItem("lens.burner") as Hex);
         const [nonce, gas, fees] = await Promise.all([
@@ -150,6 +160,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
           maxFeePerGas: fees.maxFeePerGas,
           maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
         });
+        t0 = performance.now();
         hash = await publicClient.sendRawTransaction({ serializedTransaction: signed });
       } else {
         const p = eth();
@@ -157,9 +168,14 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         await ensureMonad(p);
         const c: WalletClient = createWalletClient({ account: address, chain: monadTestnet, transport: custom(p) });
         hash = await c.sendTransaction({ ...tx, chain: monadTestnet, account: address });
+        t0 = performance.now(); // after the wallet popup, so user think-time is not counted
       }
       const rc = await publicClient.waitForTransactionReceipt({ hash });
       if (rc.status !== "success") throw new Error("Transaction reverted");
+      const ms = Math.round(performance.now() - t0);
+      lastConfirm = { hash, ms };
+      // Monad charges the gas limit, so the real fee is limit × effective price.
+      publicClient.getTransaction({ hash }).then((t) => setLastTx({ hash, ms, fee: t.gas * rc.effectiveGasPrice })).catch(() => setLastTx({ hash, ms, fee: rc.gasUsed * rc.effectiveGasPrice }));
       refreshBalance();
       return hash;
     },
@@ -175,8 +191,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const sendRaw = useCallback((tx: { to: Address; data: Hex; value: bigint }) => send(tx), [send]);
 
   const value = useMemo(
-    () => ({ address, mode, balance, hasInjected, connecting, error, connectInjected, connectLens, disconnect, refreshBalance, write, sendRaw }),
-    [address, mode, balance, hasInjected, connecting, error, connectInjected, connectLens, disconnect, refreshBalance, write, sendRaw]
+    () => ({ address, mode, balance, hasInjected, connecting, error, connectInjected, connectLens, disconnect, refreshBalance, write, sendRaw, lastTx }),
+    [address, mode, balance, hasInjected, connecting, error, connectInjected, connectLens, disconnect, refreshBalance, write, sendRaw, lastTx]
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
